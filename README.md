@@ -1,6 +1,6 @@
 # Eye Tracker
 
-![Cómo funciona](arquitectura.png)
+![Cómo funciona](docs/arquitectura.svg)
 
 Hands-free computer control with just a webcam: gaze cursor, blink / dwell clicks,
 head-tilt volume control and a magnet that snaps the cursor to buttons.
