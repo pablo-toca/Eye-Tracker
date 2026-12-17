@@ -104,8 +104,8 @@ BLINK_COOLDOWN = 0.65
 # mas robustos que el EAR (no se confunden al mirar abajo ni con la forma del
 # ojo de cada persona). Pon False para volver al EAR.
 USE_BLINK_BLENDSHAPE = True
-OPENNESS_CLOSED = 0.55    # por debajo = ojo cerrado
-OPENNESS_OPEN = 0.75      # por encima = ojo abierto (histeresis)
+OPENNESS_CLOSED = 0.68    # por debajo = ojo cerrado
+OPENNESS_OPEN = 0.82      # por encima = ojo abierto (histeresis)
 
 # Al mirar ABAJO los parpados bajan y la apertura sale menor sin que sea un
 # parpadeo (en tus pruebas: apertura ~0.68 con mirada-abajo ~0.65 en el borde
