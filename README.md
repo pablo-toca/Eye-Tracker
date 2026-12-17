@@ -48,4 +48,6 @@ Everything is processed in memory. No images are saved or sent anywhere.
 Calibration files stay on your machine (see `.gitignore`).
 
 ## License
-MIT (add a LICENSE file). The eye-appearance model is an independent implementation; no code is copied from RealEye (AGPL).
+MIT License, see the [LICENSE](LICENSE) file.
+
+The eye-appearance model is an independent implementation; no code is copied from RealEye.
