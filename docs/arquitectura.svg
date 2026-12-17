@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 520" font-family="Segoe UI,Arial,sans-serif">
+<rect width="1200" height="520" fill="#ffffff"/>
+<text x="600" y="38" text-anchor="middle" font-size="24" font-weight="700" fill="#111827">Cómo funciona el Eye Tracker</text>
+<defs><marker id="a" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6 z" fill="#374151"/></marker></defs>
+<rect x="40" y="80" width="250" height="110" rx="12" fill="#dbeafe" stroke="#374151" stroke-width="1.5"/>
+<text x="165.0" y="114" text-anchor="middle" font-size="18" font-weight="700" fill="#111827">1. Webcam</text>
+<text x="165.0" y="142" text-anchor="middle" font-size="14" fill="#1f2937">1280×720 @ 30 fps</text>
+<rect x="330" y="80" width="250" height="110" rx="12" fill="#dbeafe" stroke="#374151" stroke-width="1.5"/>
+<text x="455.0" y="114" text-anchor="middle" font-size="18" font-weight="700" fill="#111827">2. MediaPipe</text>
+<text x="455.0" y="142" text-anchor="middle" font-size="14" fill="#1f2937">Face Landmarker:</text>
+<text x="455.0" y="162" text-anchor="middle" font-size="14" fill="#1f2937">478 puntos + blendshapes</text>
+<rect x="620" y="80" width="250" height="110" rx="12" fill="#e0e7ff" stroke="#374151" stroke-width="1.5"/>
+<text x="745.0" y="114" text-anchor="middle" font-size="18" font-weight="700" fill="#111827">3. Rasgos</text>
+<text x="745.0" y="142" text-anchor="middle" font-size="14" fill="#1f2937">mirada, cabeza, nariz</text>
+<text x="745.0" y="162" text-anchor="middle" font-size="14" fill="#1f2937">+ recorte del ojo 40×20</text>
+<rect x="910" y="80" width="250" height="110" rx="12" fill="#fde68a" stroke="#374151" stroke-width="1.5"/>
+<text x="1035.0" y="114" text-anchor="middle" font-size="18" font-weight="700" fill="#111827">4. Mapeo a pantalla</text>
+<text x="1035.0" y="142" text-anchor="middle" font-size="14" fill="#1f2937">geométrico (ridge cuadrático)</text>
+<text x="1035.0" y="162" text-anchor="middle" font-size="14" fill="#1f2937">+ apariencia del ojo (PCA)</text>
+<rect x="910" y="260" width="250" height="110" rx="12" fill="#fde68a" stroke="#374151" stroke-width="1.5"/>
+<text x="1035.0" y="294" text-anchor="middle" font-size="18" font-weight="700" fill="#111827">5. Corrección</text>
+<text x="1035.0" y="322" text-anchor="middle" font-size="14" fill="#1f2937">escala/desplazamiento (V)</text>
+<text x="1035.0" y="342" text-anchor="middle" font-size="14" fill="#1f2937">+ compensación de postura</text>
+<rect x="620" y="260" width="250" height="110" rx="12" fill="#d1fae5" stroke="#374151" stroke-width="1.5"/>
+<text x="745.0" y="294" text-anchor="middle" font-size="18" font-weight="700" fill="#111827">6. Filtros</text>
+<text x="745.0" y="322" text-anchor="middle" font-size="14" fill="#1f2937">One Euro + fijación</text>
+<text x="745.0" y="342" text-anchor="middle" font-size="14" fill="#1f2937">(cursor estable)</text>
+<rect x="330" y="260" width="250" height="110" rx="12" fill="#d1fae5" stroke="#374151" stroke-width="1.5"/>
+<text x="455.0" y="294" text-anchor="middle" font-size="18" font-weight="700" fill="#111827">7. Imán</text>
+<text x="455.0" y="322" text-anchor="middle" font-size="14" fill="#1f2937">UI Automation: engancha</text>
+<text x="455.0" y="342" text-anchor="middle" font-size="14" fill="#1f2937">el botón más cercano</text>
+<rect x="40" y="260" width="250" height="110" rx="12" fill="#fecaca" stroke="#374151" stroke-width="1.5"/>
+<text x="165.0" y="294" text-anchor="middle" font-size="18" font-weight="700" fill="#111827">8. Salida</text>
+<text x="165.0" y="322" text-anchor="middle" font-size="14" fill="#1f2937">cursor, clics (parpadeo/dwell),</text>
