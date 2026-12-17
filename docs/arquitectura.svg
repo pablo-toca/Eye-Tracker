@@ -32,3 +32,16 @@
 <rect x="40" y="260" width="250" height="110" rx="12" fill="#fecaca" stroke="#374151" stroke-width="1.5"/>
 <text x="165.0" y="294" text-anchor="middle" font-size="18" font-weight="700" fill="#111827">8. Salida</text>
 <text x="165.0" y="322" text-anchor="middle" font-size="14" fill="#1f2937">cursor, clics (parpadeo/dwell),</text>
+<text x="165.0" y="342" text-anchor="middle" font-size="14" fill="#1f2937">volumen (inclinar cabeza)</text>
+<line x1="292" y1="135" x2="328" y2="135" stroke="#374151" stroke-width="2" marker-end="url(#a)"/>
+<line x1="582" y1="135" x2="618" y2="135" stroke="#374151" stroke-width="2" marker-end="url(#a)"/>
+<line x1="872" y1="135" x2="908" y2="135" stroke="#374151" stroke-width="2" marker-end="url(#a)"/>
+<path d="M1035.0 190 L1035.0 260" stroke="#374151" stroke-width="2" fill="none" marker-end="url(#a)"/>
+<line x1="908" y1="315" x2="872" y2="315" stroke="#374151" stroke-width="2" marker-end="url(#a)"/>
+<line x1="618" y1="315" x2="582" y2="315" stroke="#374151" stroke-width="2" marker-end="url(#a)"/>
+<line x1="328" y1="315" x2="292" y2="315" stroke="#374151" stroke-width="2" marker-end="url(#a)"/>
+<rect x="40" y="405" width="1120" height="85" rx="12" fill="#f3f4f6" stroke="#9ca3af" stroke-dasharray="6 4"/>
+<text x="60" y="433" font-size="16" font-weight="700" fill="#111827">Calibración (teclas)</text>
+<text x="60" y="458" font-size="14" fill="#1f2937">C: calibración completa (55 s)   ·   R: recentrar (2 s)   ·   V: reanclaje rápido, 5 puntos (10 s)   ·   T: test de precisión, 9 puntos</text>
+<text x="60" y="478" font-size="14" fill="#1f2937">Todo se procesa en memoria: no se guardan ni se envían imágenes.</text>
+</svg>
