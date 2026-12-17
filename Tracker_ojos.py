@@ -5,8 +5,15 @@ import pyautogui
 import time
 import json
 import os
+import sys
 import math
 from collections import deque
+
+from assist_logic import AdaptiveGazeAssist
+import appearance_logic as AP
+import posture_logic as PL
+import magnet_logic
+import overlay_win
 
 # ============================================================
 # CONFIGURATION
@@ -14,6 +21,7 @@ from collections import deque
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 MODEL_PATH = os.path.join(BASE_DIR, "face_landmarker.task")
+APP_PATH = os.path.join(BASE_DIR, "calibration_app.npz")
 CALIB_PATH = os.path.join(BASE_DIR, "calibration.json")
 
 SCREEN_W, SCREEN_H = pyautogui.size()
@@ -33,24 +41,54 @@ FEATURE_HISTORY = 3
 # One Euro Filter (sustituye al EMA + zona muerta):
 #  - MIN_CUTOFF: menor = cursor mas estable cuando miras fijo (mas retardo)
 #  - BETA:       mayor = el cursor sigue mas rapido en movimientos grandes
-ONE_EURO_MIN_CUTOFF = 0.5
-ONE_EURO_BETA = 0.003
+# Ahora el filtro va DESPUES del filtro de fijaciones (que ya quita casi todo
+# el temblor), asi que puede ser mas rapido que antes.
+ONE_EURO_MIN_CUTOFF = 1.0
+ONE_EURO_BETA = 0.01
 ONE_EURO_D_CUTOFF = 1.0
 
+# ---- Fijaciones y sacadas (recomendacion del profesor) ----
+# Mientras la mirada se queda dentro de un radio, el cursor NO se mueve
+# (fijacion). Solo salta cuando varios frames seguidos caen fuera del radio
+# en un mismo sitio nuevo (sacada).
+FIXATION_ENABLED = True
+FIX_RADIUS_FRAC = 0.025      # radio = fraccion del ancho de pantalla (~48 px a 1920)
+FIX_SACCADE_FRAMES = 3       # frames seguidos fuera del radio para saltar (~100 ms)
+FIX_BIG_JUMP_MULT = 3.0      # si se sale MUCHO (x radio), bastan 2 frames
+FIX_DRIFT = 0.04             # durante la fijacion el ancla sigue despacio la media
+
+# ---- Mirada = salto grande, cabeza = ajuste fino ----
+# En cada sacada se guarda la posicion de la nariz. Despues, mover la cabeza
+# desplaza el cursor un poco respecto al punto de la mirada. Si va al reves,
+# pon la ganancia en negativo.
+HEAD_FINE_ENABLED = True
+HEAD_FINE_GAIN_X = 3000.0    # px por unidad de imagen normalizada
+HEAD_FINE_GAIN_Y = 3000.0
+HEAD_FINE_MAX = 120.0        # el ajuste fino nunca pasa de +-120 px
+
+# ---- Llegar a los bordes ----
+# Por encima de EDGE_START (0 = centro, 1 = borde) se expande el mapeo hasta
+# un EDGE_BOOST extra en el borde. El centro no se toca.
+EDGE_BOOST = 0.0            # 0 = apagado (usa la ganancia GAIN_X/GAIN_Y)
+EDGE_START = 0.6
+
+# Ganancia por eje alrededor del centro. Solo tocala (tecla G) si DOS tests
+# seguidos dan la misma escala: en tus pruebas la escala salto entre 0.75 y
+# 1.28 de un test a otro, asi que una ganancia fija solo persigue ruido.
 GAIN_X = 1.0
 GAIN_Y = 1.0
 
 # ---- Calibration ----
-CALIB_COLS = 5
+CALIB_COLS = 6            # 6x4 = 24 puntos
 CALIB_ROWS = 4            # 20 puntos (antes 15)
-CALIB_MARGIN = 0.04
+CALIB_MARGIN = 0.02       # puntos mas cerca del borde
 CALIB_SETTLE = 0.7        # tiempo para que el ojo llegue al punto
 CALIB_COLLECT = 1.2       # tiempo recogiendo muestras
 CALIB_MIN_SAMPLES = 10
 CALIB_RETRIES = 2         # reintentos por punto si salen pocas muestras
 
 # Candidatos de regularizacion: se elige el mejor por validacion cruzada
-RIDGE_SCALES = [0.3, 1.0, 3.0, 10.0]
+RIDGE_SCALES = [0.03, 0.1, 0.3, 1.0]   # menos encogimiento hacia el centro
 
 # ---- Blink ----
 MIN_BLINK_TIME = 0.08
@@ -66,8 +104,15 @@ BLINK_COOLDOWN = 0.65
 # mas robustos que el EAR (no se confunden al mirar abajo ni con la forma del
 # ojo de cada persona). Pon False para volver al EAR.
 USE_BLINK_BLENDSHAPE = True
-OPENNESS_CLOSED = 0.45    # por debajo = ojo cerrado
-OPENNESS_OPEN = 0.65      # por encima = ojo abierto (histeresis)
+OPENNESS_CLOSED = 0.55    # por debajo = ojo cerrado
+OPENNESS_OPEN = 0.75      # por encima = ojo abierto (histeresis)
+
+# Al mirar ABAJO los parpados bajan y la apertura sale menor sin que sea un
+# parpadeo (en tus pruebas: apertura ~0.68 con mirada-abajo ~0.65 en el borde
+# inferior). Se suma LOOKDOWN_COMP * mirada_abajo a la apertura, para que ni el
+# detector de parpadeo, ni el congelado del cursor, ni la calibracion
+# confundan mirar abajo con cerrar el ojo. 0.0 = desactivado.
+LOOKDOWN_COMP = 0.4
 
 # Conversion EAR -> apertura (solo si USE_BLINK_BLENDSHAPE = False)
 EAR_MIN = 0.04
@@ -114,7 +159,7 @@ REWIND_TIME = 0.25
 
 # Umbrales "tempranos" de gesto, solo para congelar (mas bajos que los de accion)
 JAW_FREEZE = 0.25
-BROW_FREEZE = 0.30
+BROW_FREEZE = 0.3
 
 # ---- Mapeo mirada -> pantalla ----
 # Caracteristicas (8):
@@ -123,14 +168,60 @@ BROW_FREEZE = 0.30
 #   4 nariz_x  5 nariz_y     -> posicion de la cara en la imagen
 #   6 cabeza_x 7 cabeza_y    -> hacia donde apunta la cara
 N_FEATURES = 8
+# ---- Apariencia del ojo (segundo estimador) ----
+# Ademas de los 8 rasgos geometricos, se guarda un recorte de cada ojo (40x20) y se entrena un segundo modelo
+# con ellos. Se mezcla con el geometrico solo en la proporcion que reduce el error de validacion cruzada
+# (si no ayuda, el peso es 0). Quitar con --no-appearance. Hay que recalibrar (C) al activarlo.
+APPEARANCE_ENABLED = "--no-appearance" not in sys.argv
+APP_GUARD_FRAC = 0.4          # si ambos estimadores discrepan mas de esta fraccion del ancho, manda el geometrico
 MIN_SCALE = np.full(N_FEATURES, 0.01)
-GAZE_RIDGE = 0.01   # casi sin penalizar: no encoger los bordes
-HEAD_RIDGE = 0.05   # penalizar mas las de cabeza: meten ruido
+GAZE_RIDGE = 0.01   # casi sin penalizar: no encoger los bordes (iris)
+# Caracteristicas bs_x / bs_y (blendshapes eyeLook*). En tus tests, al mirar el
+# MISMO punto, el iris casi no cambio (gaze_x -0.004) pero bs_x cambio +0.067
+# cuando giraste la cabeza: los blendshapes se contaminan con la pose de la
+# cabeza. 1000 = casi desactivadas (solo se usa la geometria del iris).
+# Pon 0.01 para volver a usarlas.
+BS_RIDGE = 1000.0
+
+# Ojo que se usa para la posicion del iris: "left", "right" o "both" (media).
+# "left"/"right" son TUS ojos tal y como los ves en la vista previa (que es un
+# espejo): "left" = el ojo de la mitad izquierda de la imagen. El ojo elegido
+# se pinta en AMARILLO en la vista previa; comprueba que es el que quieres.
+# Al cambiarlo hay que recalibrar (la calibracion guardada lo recuerda).
+DOMINANT_EYE = "both"
+# Cabeza/nariz: en tus tests un cambio de pose de ~0.03 movia la prediccion
+# ~570 px al mirar el mismo punto. Penalizacion alta = manda el iris y la pose
+# solo corrige un poco. Si prefieres compensar mas la cabeza, baja a 0.1 o 0.03.
+HEAD_RIDGE = 1.0
 QUAD_RIDGE = 0.02
 
-CALIB_VERSION = 8
+CALIB_VERSION = 10
 
 ACTIONS_ENABLED = True
+
+# ---- Modo asistido: el RATON enseña al eye tracker ----
+# Cuando usas el ratón con la mano, casi siempre miras el cursor (y sobre todo al hacer clic).
+# El asistente usa eso como verdad de referencia y aprende, mientras trabajas, una correccion
+# adaptable (escala/desplazamiento + un pequeño mapa por zonas de la pantalla) que se aplica a la mirada.
+#   GAZE   (por defecto): el cursor sigue tu mirada ya corregida. Si tocas el ratón, la mirada cede
+#          el control un momento y esos movimientos sirven para aprender.
+#   ASSIST (M o --assist): el cursor es SIEMPRE tuyo; la mirada nunca lo mueve y solo se aprende.
+#          Úsalo unos minutos con el ratón normal y luego vuelve a GAZE con M.
+# La correccion se guarda en assist_state.json. X = olvidar lo aprendido.
+ASSIST_MODE = "--assist" in sys.argv
+ASSIST_EXTERNAL_PX = 8      # px que debe moverse el cursor "por su cuenta" para considerar que lo mueves tú
+ASSIST_HANDOFF = 0.8        # s que la mirada deja el cursor tras tocar el ratón
+ASSIST_PATH = os.path.join(BASE_DIR, "assist_state.json")
+
+# ---- Iman a objetivos (UI Automation de Windows) ----
+# Cuando miras un sitio quieto, el cursor se pega al boton / enlace / pestaña mas cercano.
+# Necesita:  py -m pip install uiautomation      Tecla N = activar/desactivar.   --no-magnet = arrancar apagado.
+MAGNET_ENABLED = "--no-magnet" not in sys.argv
+MAGNET_RADIUS_PX = 220     # a cuanta distancia de la mirada busca objetivos
+MAGNET_HIGHLIGHT = "--no-highlight" not in sys.argv   # recuadro sobre el boton elegido (--no-highlight lo quita)
+MAGNET_HIGHLIGHT_COLOR = "#00e5ff"
+MAGNET_SETTLE_S = 0.18     # la mirada debe quedarse quieta este tiempo antes de buscar
+
 
 GESTURE_KEYS = {
     "MOUTH OPEN": "space",
@@ -139,6 +230,15 @@ GESTURE_KEYS = {
 
 pyautogui.FAILSAFE = True
 pyautogui.PAUSE = 0
+
+
+def mouse_button_down():
+    """True si el boton izquierdo del raton esta pulsado ahora mismo (solo Windows)."""
+    try:
+        import ctypes
+        return bool(ctypes.windll.user32.GetAsyncKeyState(0x01) & 0x8000)
+    except Exception:
+        return False
 
 
 # ============================================================
@@ -301,8 +401,18 @@ class FaceTracker:
             lm, width, height, 362, 263, range(473, 478)
         )
 
-        gaze_x = (right_x + left_x) / 2
-        gaze_y = (right_y + left_y) / 2
+        # OJO: la imagen se voltea antes de procesarla, asi que lo que el
+        # codigo llama "right" (landmarks 33/133/468-472) es TU ojo izquierdo
+        # (el de la mitad izquierda de la vista previa).
+        if DOMINANT_EYE == "left":
+            gaze_x, gaze_y = right_x, right_y
+
+        elif DOMINANT_EYE == "right":
+            gaze_x, gaze_y = left_x, left_y
+
+        else:
+            gaze_x = (right_x + left_x) / 2
+            gaze_y = (right_y + left_y) / 2
 
         # Direccion de la mirada segun los blendshapes (con signo, continua).
         # El signo da igual: la regresion lo aprende en la calibracion.
@@ -337,7 +447,9 @@ class FaceTracker:
                 bs("eyeBlinkLeft") + bs("eyeBlinkRight")
             ) / 2
 
-            openness = 1.0 - blink
+            openness = float(np.clip(
+                1.0 - blink + LOOKDOWN_COMP * lookdown, 0.0, 1.0
+            ))
 
         else:
 
@@ -387,6 +499,20 @@ class FaceTracker:
             head_x,
             head_y
         ], dtype=np.float32)
+
+        if APPEARANCE_ENABLED:
+            # Aspecto de ambos ojos (recortes alineados con las esquinas) al final del vector de rasgos
+            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+            crop = AP.eyes_vector(
+                gray,
+                get_point(lm, 33, width, height), get_point(lm, 133, width, height),
+                get_point(lm, 362, width, height), get_point(lm, 263, width, height)
+            )
+
+            if crop is None:
+                return None
+
+            features = np.concatenate([features, crop])
 
         right_iris = iris_center(lm, range(468, 473), width, height)
         left_iris = iris_center(lm, range(473, 478), width, height)
@@ -463,6 +589,10 @@ class GazeMapper:
         self.bias = np.zeros(2)
         self.ridge_scale = 1.0
         self.report = ""
+        self.app = None        # modelo de apariencia del ojo (opcional)
+        self.app_w = 0.0       # peso con el que se mezcla
+        self.affine = PL.IDENTITY   # escala+desplazamiento del reanclaje rapido (V)
+        self.pose_ref = None        # pose de cabeza/nariz de referencia
 
     def design(self, X):
 
@@ -487,7 +617,8 @@ class GazeMapper:
         # y en los cuadraticos. La constante nunca se penaliza.
         base = np.array(
             [0.0]
-            + [GAZE_RIDGE] * 4
+            + [GAZE_RIDGE] * 2
+            + [BS_RIDGE] * 2
             + [HEAD_RIDGE] * 4
             + [QUAD_RIDGE] * 3
         )
@@ -523,8 +654,13 @@ class GazeMapper:
 
     def fit(self, features, targets, groups=None):
 
-        X = np.array(features, dtype=np.float64)
+        X_all = np.array(features, dtype=np.float64)
         Y = np.array(targets, dtype=np.float64)
+
+        # 8 rasgos geometricos + (opcional) recortes del ojo
+        crops = X_all[:, N_FEATURES:] if (APPEARANCE_ENABLED and X_all.shape[1] > N_FEATURES) else None
+        X = X_all[:, :N_FEATURES]
+        self.app, self.app_w = None, 0.0
 
         self.mu = X.mean(axis=0)
 
@@ -573,6 +709,43 @@ class GazeMapper:
 
         self.W = self._solve(A, Y, self.ridge_scale)
         self.bias = np.zeros(2)
+        self.affine = PL.IDENTITY
+        try:
+            self.pose_ref = np.asarray(X)[:, 4:8].mean(axis=0)
+        except Exception:
+            self.pose_ref = None
+
+        if crops is not None and groups is not None and len(np.unique(groups)) >= 8:
+
+            try:
+
+                g_arr = np.asarray(groups)
+                model = AP.AppearanceModel()
+                rep_app = model.fit(crops, Y, g_arr)
+
+                # Estimador geometrico con el mismo esquema "un punto fuera", en el mismo orden de grupos
+                pg = []
+
+                for g in rep_app["groups"]:
+                    te = g_arr == g
+                    Wg = self._solve(A[~te], Y[~te], self.ridge_scale)
+                    pg.append(np.median(A[te] @ Wg, axis=0))
+
+                w, e_mix, e_geo, e_app = AP.best_weight(
+                    np.array(pg), rep_app["pred"], rep_app["target"]
+                )
+
+                if w > 0:
+                    self.app, self.app_w = model, w
+
+                lines.append(
+                    f"Apariencia del ojo (punto no visto): {e_app:.0f}px | "
+                    f"geometria {e_geo:.0f}px | mezcla {e_mix:.0f}px | peso {w * 100:.0f}%"
+                    + ("" if w > 0 else "  -> no mejora, no se usa")
+                )
+
+            except Exception as e:
+                lines.append(f"Apariencia del ojo desactivada ({type(e).__name__}: {e})")
 
         train_error = np.linalg.norm(A @ self.W - Y, axis=1)
 
@@ -585,11 +758,29 @@ class GazeMapper:
 
     def _raw(self, features):
 
-        A = self.design(
-            np.asarray(features, dtype=np.float64)[None, :]
-        )
+        f = np.asarray(features, dtype=np.float64)
 
-        return (A @ self.W)[0]
+        A = self.design(f[:N_FEATURES][None, :])
+
+        pg = (A @ self.W)[0]
+
+        if (
+            self.app is not None
+            and self.app_w > 0
+            and f.size == N_FEATURES + self.app.dim
+        ):
+
+            try:
+
+                pa = self.app.predict(f[N_FEATURES:])
+
+                if np.linalg.norm(pa - pg) <= APP_GUARD_FRAC * SCREEN_W:
+                    return (1.0 - self.app_w) * pg + self.app_w * pa
+
+            except Exception:
+                pass
+
+        return pg
 
     def predict(self, features):
 
@@ -607,6 +798,14 @@ class GazeMapper:
 
         self.bias = np.asarray(target, dtype=np.float64) - self._raw(features)
 
+        # R fija el centro: la parte de desplazamiento del reanclaje se anula
+        a = self.affine
+        self.affine = (a[0], 0.0, a[2], 0.0)
+        try:
+            self.pose_ref = np.asarray(features, dtype=float)[4:8].copy()
+        except Exception:
+            pass
+
     def save(self):
 
         if self.W is None:
@@ -621,11 +820,23 @@ class GazeMapper:
             "zlo": self.zlo.tolist(),
             "zhi": self.zhi.tolist(),
             "bias": self.bias.tolist(),
-            "ridge_scale": self.ridge_scale
+            "ridge_scale": self.ridge_scale,
+            "eye_mode": DOMINANT_EYE,
+            "app_w": self.app_w,
+            "affine": [float(v) for v in self.affine],
+            "pose_ref": None if self.pose_ref is None else [float(v) for v in self.pose_ref]
         }
 
         with open(CALIB_PATH, "w") as f:
             json.dump(data, f)
+
+        try:
+            if self.app is not None and self.app_w > 0:
+                self.app.save(APP_PATH)
+            elif os.path.exists(APP_PATH):
+                os.remove(APP_PATH)
+        except Exception:
+            pass
 
     def load(self):
 
@@ -646,6 +857,10 @@ class GazeMapper:
             if len(data["mu"]) != N_FEATURES:
                 return False
 
+            # Una calibracion hecha con otro ojo no sirve
+            if data.get("eye_mode", "both") != DOMINANT_EYE:
+                return False
+
             self.W = np.array(data["W"])
             self.mu = np.array(data["mu"])
             self.sd = np.array(data["sd"])
@@ -654,10 +869,68 @@ class GazeMapper:
             self.bias = np.array(data.get("bias", [0.0, 0.0]))
             self.ridge_scale = float(data.get("ridge_scale", 1.0))
 
+            self.affine = tuple(float(v) for v in data.get("affine", PL.IDENTITY))
+            pr = data.get("pose_ref")
+            self.pose_ref = None if pr is None else np.array(pr, dtype=float)
+
+            self.app, self.app_w = None, 0.0
+
+            if float(data.get("app_w", 0.0)) > 0 and os.path.exists(APP_PATH):
+
+                try:
+                    self.app = AP.AppearanceModel.load(APP_PATH)
+                    self.app_w = float(data["app_w"])
+                except Exception:
+                    self.app, self.app_w = None, 0.0
+
             return True
 
         except Exception:
             return False
+
+
+# ============================================================
+# MIRADA -> PANTALLA (un unico sitio, lo usan el bucle y el test)
+# ============================================================
+
+def edge_expand(u):
+    """u en [-1, 1] (0 = centro de pantalla). Expande solo cerca del borde."""
+
+    a = abs(u)
+
+    if a <= EDGE_START:
+        return u
+
+    t = min((a - EDGE_START) / (1.0 - EDGE_START), 1.0)
+
+    return math.copysign(a * (1.0 + EDGE_BOOST * t), u)
+
+
+def gaze_to_screen(mapper, features, clip=True):
+
+    prediction = mapper.predict(features)
+
+    if prediction is None:
+        return None
+
+    x = SCREEN_W / 2 + (prediction[0] - SCREEN_W / 2) * GAIN_X
+    y = SCREEN_H / 2 + (prediction[1] - SCREEN_H / 2) * GAIN_Y
+
+    ux = edge_expand((x - SCREEN_W / 2) / (SCREEN_W / 2))
+    uy = edge_expand((y - SCREEN_H / 2) / (SCREEN_H / 2))
+
+    x = SCREEN_W / 2 + ux * SCREEN_W / 2
+    y = SCREEN_H / 2 + uy * SCREEN_H / 2
+
+    x, y = PL.apply_affine(mapper.affine, x, y, (SCREEN_W, SCREEN_H))
+
+    if not clip:
+        return np.array([x, y])
+
+    return np.array([
+        np.clip(x, 3, SCREEN_W - 3),
+        np.clip(y, 3, SCREEN_H - 3)
+    ])
 
 
 # ============================================================
@@ -709,12 +982,15 @@ def trim_outliers(samples):
 
     S = np.asarray(samples, dtype=np.float64)
 
-    median = np.median(S, axis=0)
-    mad = np.median(np.abs(S - median), axis=0)
+    # Solo las columnas geometricas deciden que es un valor raro (los recortes del ojo no llevan MAD)
+    G = S[:, :N_FEATURES]
+
+    median = np.median(G, axis=0)
+    mad = np.median(np.abs(G - median), axis=0)
 
     scale = np.maximum(1.4826 * mad, MIN_SCALE * 0.5)
 
-    deviation = np.max(np.abs(S - median) / scale, axis=1)
+    deviation = np.max(np.abs(G - median) / scale, axis=1)
 
     kept = S[deviation < 4.0]
 
@@ -732,6 +1008,11 @@ def collect_point(cap, tracker, window, target, title, subtitle):
     samples = []
     total = CALIB_SETTLE + CALIB_COLLECT
 
+    frames = 0
+    faces = 0
+    open_sum = 0.0
+    down_sum = 0.0
+
     while True:
 
         ret, frame = cap.read()
@@ -744,6 +1025,13 @@ def collect_point(cap, tracker, window, target, title, subtitle):
         data = tracker.process(frame)
 
         elapsed = time.time() - start
+
+        frames += 1
+
+        if data is not None:
+            faces += 1
+            open_sum += data["openness"]
+            down_sum += data["lookdown"]
 
         display = np.zeros(
             (SCREEN_H, SCREEN_W, 3),
@@ -794,7 +1082,32 @@ def collect_point(cap, tracker, window, target, title, subtitle):
         if elapsed >= total:
             break
 
+    # (frames, con cara, apertura media, mirada-abajo media)
+    collect_point.last_stats = (
+        frames,
+        faces,
+        open_sum / max(faces, 1),
+        down_sum / max(faces, 1)
+    )
+
+    collect_point.last_fps = frames / max(elapsed, 1e-3)
+
     return samples
+
+
+collect_point.last_stats = (0, 0, 0.0, 0.0)
+collect_point.last_fps = 0.0
+
+
+def stats_text():
+
+    frames, faces, openness, down = collect_point.last_stats
+
+    return (
+        f"frames con cara {faces}/{frames}, "
+        f"apertura media {openness:.2f}, mirada abajo {down:.2f}, "
+        f"captura {collect_point.last_fps:.0f} fps"
+    )
 
 
 def calibrate(cap, tracker, mapper, window):
@@ -843,7 +1156,8 @@ def calibrate(cap, tracker, mapper, window):
                     break
 
                 print(
-                    f"Not enough samples at point {index + 1}, "
+                    f"Not enough samples at point {index + 1} "
+                    f"({stats_text()}), "
                     f"retrying ({attempt + 1}/{CALIB_RETRIES})..."
                 )
 
@@ -915,6 +1229,12 @@ def recenter(cap, tracker, mapper, window):
         mapper.recenter(feature, target)
         mapper.save()
 
+        if float(np.max(np.abs(mapper.bias))) > 0.15 * SCREEN_W:
+            print(
+                "Large offset: the signal at the centre changed a lot "
+                "(posture / head turn?). If it keeps happening, recalibrate (C)."
+            )
+
         print(
             f"Recentered. Offset: "
             f"{mapper.bias[0]:.0f}px, {mapper.bias[1]:.0f}px"
@@ -924,6 +1244,300 @@ def recenter(cap, tracker, mapper, window):
 
     finally:
         restore_camera_window(window)
+
+
+def quick_fit(cap, tracker, mapper, window):
+    """Reanclaje rapido (~10 s): 5 puntos -> corrige escala y desplazamiento
+    sobre la calibracion actual, sin rehacerla entera."""
+
+    print("\nQuick re-anchor: look at each dot (about 10 s).")
+
+    fr = [(0.5, 0.5), (0.08, 0.5), (0.92, 0.5), (0.5, 0.08), (0.5, 0.92)]
+    targets = [(int(SCREEN_W * a), int(SCREEN_H * b)) for a, b in fr]
+
+    preds_mean, used_targets, poses = [], [], []
+
+    try:
+
+        cv2.setWindowProperty(window, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
+        cv2.waitKey(100)
+
+        for index, target in enumerate(targets):
+
+            samples = None
+
+            for attempt in range(CALIB_RETRIES + 1):
+
+                samples = collect_point(
+                    cap, tracker, window, target,
+                    f"RE-ANCHOR {index + 1}/{len(targets)}",
+                    "Look at the dot | ESC to cancel"
+                )
+
+                if samples is None or len(samples) >= CALIB_MIN_SAMPLES:
+                    break
+
+            if samples is None:
+                print("Quick re-anchor cancelled.")
+                return False
+
+            if len(samples) < CALIB_MIN_SAMPLES:
+                continue
+
+            S = trim_outliers(samples)
+            P = np.array([gaze_to_screen(mapper, f, clip=False) for f in S])
+
+            preds_mean.append(P.mean(axis=0))
+            used_targets.append(target)
+            poses.append(np.median(np.asarray(S)[:, 4:8], axis=0))
+
+        if len(preds_mean) < 4:
+            print("Quick re-anchor: not enough valid points. Nothing changed.")
+            return False
+
+        screen = (SCREEN_W, SCREEN_H)
+        new = PL.fit_affine(preds_mean, used_targets, screen)
+
+        before = PL.mean_error(preds_mean, used_targets, PL.IDENTITY, screen)
+        after = PL.mean_error(preds_mean, used_targets, new, screen)
+
+        print(
+            f"Quick re-anchor: scale X {new[0]:.2f} Y {new[2]:.2f}, "
+            f"offset {new[1]:.0f}px, {new[3]:.0f}px | "
+            f"error {before:.0f}px -> {after:.0f}px"
+        )
+
+        if after > before * 0.95:
+            print("No real improvement (<5%). Nothing changed.")
+            return False
+
+        mapper.affine = PL.compose(mapper.affine, new)
+        mapper.pose_ref = np.median(np.array(poses), axis=0)
+        mapper.save()
+
+        print("Applied. Run T to check.")
+        return True
+
+    finally:
+        restore_camera_window(window)
+
+
+def accuracy_test(cap, tracker, mapper, window):
+    """Test de 9 puntos: mide el error (sesgo), el temblor y cuanto del
+    ancho/alto de la pantalla alcanza realmente tu mirada."""
+
+    print("\nAccuracy test: look at each dot (about 17 s).")
+
+    fx = [0.03, 0.5, 0.97]
+    fy = [0.03, 0.5, 0.97]
+
+    targets = [
+        (int(SCREEN_W * a), int(SCREEN_H * b))
+        for b in fy
+        for a in fx
+    ]
+
+    rows = []
+    assisted_errors = []
+
+    try:
+
+        cv2.setWindowProperty(
+            window,
+            cv2.WND_PROP_FULLSCREEN,
+            cv2.WINDOW_FULLSCREEN
+        )
+
+        cv2.waitKey(100)
+
+        for index, target in enumerate(targets):
+
+            samples = None
+
+            # Si el equipo va justo un momento (pocos fotogramas), se repite el punto en vez de perderlo
+            for attempt in range(CALIB_RETRIES + 1):
+
+                samples = collect_point(
+                    cap,
+                    tracker,
+                    window,
+                    target,
+                    f"TEST {index + 1}/{len(targets)}",
+                    "Look at the dot | ESC to cancel"
+                )
+
+                if samples is None or len(samples) >= CALIB_MIN_SAMPLES:
+                    break
+
+                print(
+                    f"Point {index + 1}: not enough samples ({stats_text()}), "
+                    f"retrying ({attempt + 1}/{CALIB_RETRIES})..."
+                )
+
+            if samples is None:
+                print("Test cancelled.")
+                return False
+
+            if len(samples) < CALIB_MIN_SAMPLES:
+                print(
+                    f"Point {index + 1}: not enough samples "
+                    f"({stats_text()})."
+                )
+                rows.append(None)
+                continue
+
+            S = trim_outliers(samples)
+
+            preds = np.array([gaze_to_screen(mapper, f, clip=False) for f in S])
+
+            mean = preds.mean(axis=0)
+            error = mean - np.array(target, dtype=float)
+            jitter = float(np.sqrt(preds.var(axis=0).sum()))
+
+            # Misma medida pero con la correccion del asistente aplicada (lo que notaras al usarlo)
+            corrected_mean = np.mean(
+                [assist.correct(p[0], p[1]) for p in preds],
+                axis=0
+            )
+
+            assisted_errors.append(
+                float(np.linalg.norm(corrected_mean - np.array(target, dtype=float)))
+            )
+
+            rows.append((target, mean, error, jitter, S.mean(axis=0)))
+
+    finally:
+        restore_camera_window(window)
+
+    print("\n  punto      error X   error Y   distancia   temblor")
+
+    valid = [r for r in rows if r is not None]
+
+    for index, row in enumerate(rows):
+
+        if row is None:
+
+            print(
+                f"  {index + 1:>2} ({targets[index][0]:>4},"
+                f"{targets[index][1]:>4})  SIN MUESTRAS SUFICIENTES"
+            )
+
+            continue
+
+        target, mean, error, jitter, _ = row
+
+        print(
+            f"  {index + 1:>2} ({target[0]:>4},{target[1]:>4})  "
+            f"{error[0]:>7.0f}  {error[1]:>7.0f}  "
+            f"{np.linalg.norm(error):>9.0f}  {jitter:>8.0f}"
+        )
+
+    if valid:
+
+        print(
+            f"\nError medio: "
+            f"{np.mean([np.linalg.norm(r[2]) for r in valid]):.0f} px | "
+            f"Temblor medio: {np.mean([r[3] for r in valid]):.0f} px"
+        )
+
+    if valid and assisted_errors:
+
+        if assist.trust > 0:
+            print(
+                f"Con el asistente aplicado: error medio "
+                f"{np.mean(assisted_errors):.0f} px  "
+                f"(sin el, {np.mean([np.linalg.norm(r[2]) for r in valid]):.0f} px). "
+                f"Confianza del asistente: {assist.trust * 100:.0f}%"
+            )
+        else:
+            print("El asistente aun no ha aprendido nada (usa el raton en modo ASSIST y vuelve a probar).")
+
+    if len(valid) == len(targets):
+
+        tx = np.array([r[0][0] for r in rows], dtype=float)
+        ty = np.array([r[0][1] for r in rows], dtype=float)
+        px = np.array([r[1][0] for r in rows])
+        py = np.array([r[1][1] for r in rows])
+
+        slope_x, off_x = np.polyfit(tx, px, 1)
+        slope_y, off_y = np.polyfit(ty, py, 1)
+
+        shift_x = slope_x * SCREEN_W / 2 + off_x - SCREEN_W / 2
+        shift_y = slope_y * SCREEN_H / 2 + off_y - SCREEN_H / 2
+
+        print(
+            f"Escala (1.00 = perfecto): horizontal {slope_x:.2f} | "
+            f"vertical {slope_y:.2f}"
+        )
+
+        print(
+            f"Desplazamiento en el centro: X {shift_x:+.0f} px | "
+            f"Y {shift_y:+.0f} px"
+        )
+
+        for name, slope, shift, size in (
+            ("horizontal", slope_x, shift_x, SCREEN_W),
+            ("vertical", slope_y, shift_y, SCREEN_H)
+        ):
+
+            if abs(shift) > 0.10 * size:
+                print(
+                    f"  -> {name}: desplazado {shift:+.0f} px. "
+                    f"Mirando al centro, pulsa R."
+                )
+
+            elif slope < 0.92:
+                print(f"  -> {name}: comprimido (no llegas a los bordes).")
+
+            elif slope > 1.08:
+                print(f"  -> {name}: te pasas de los bordes.")
+
+            else:
+                print(f"  -> {name}: bien.")
+
+        suggestion = (
+            float(np.clip(GAIN_X / slope_x, 0.5, 2.0)),
+            float(np.clip(GAIN_Y / slope_y, 0.5, 2.0))
+        )
+
+        accuracy_test.suggestion = suggestion
+
+        print(
+            f"Ganancia sugerida: GAIN_X = {suggestion[0]:.2f}, "
+            f"GAIN_Y = {suggestion[1]:.2f}  (pulsa G para aplicarla)"
+        )
+
+        means = np.array([r[1] for r in rows])
+        feats = np.array([r[4] for r in rows])
+
+        names = [
+            "gaze_x", "gaze_y", "bs_x", "bs_y",
+            "nariz_x", "nariz_y", "cabeza_x", "cabeza_y"
+        ]
+
+        previous = getattr(accuracy_test, "previous", None)
+
+        if previous is not None:
+
+            moved = np.linalg.norm(means - previous[0], axis=1).mean()
+
+            print(
+                f"Repetibilidad: las predicciones se movieron {moved:.0f} px "
+                f"de media respecto al test anterior."
+            )
+
+            delta = feats[4] - previous[1][4]
+
+            print(
+                "Cambio de caracteristicas en el punto central: "
+                + ", ".join(
+                    f"{n} {d:+.3f}" for n, d in zip(names, delta)
+                )
+            )
+
+        accuracy_test.previous = (means, feats)
+
+    return True
 
 
 # ============================================================
@@ -1278,6 +1892,129 @@ class DwellClick:
 
 
 # ============================================================
+# FIXATION / SACCADE FILTER + AJUSTE FINO CON LA CABEZA
+# ============================================================
+
+class FixationFilter:
+    """Separa fijaciones de sacadas.
+
+    - Fijacion: la mirada esta dentro de un radio del ancla -> el cursor no
+      se mueve (solo sigue muy despacio la media, para absorber deriva).
+    - Sacada: varios frames seguidos fuera del radio y juntos entre si ->
+      el ancla salta alli.
+    - Ajuste fino: tras cada sacada se guarda la posicion de la nariz; moverla
+      desplaza el cursor hasta +-HEAD_FINE_MAX px respecto al ancla.
+    """
+
+    def __init__(self):
+
+        self.anchor = None
+        self.ref_head = None
+        self.recent = deque(maxlen=FIX_SACCADE_FRAMES)
+        self.window = deque()
+        self.state = "FIX"
+        self.offset = np.zeros(2)
+
+    def reset(self):
+
+        self.anchor = None
+        self.ref_head = None
+        self.recent.clear()
+        self.window.clear()
+        self.state = "FIX"
+        self.offset = np.zeros(2)
+
+    def hold(self, x, y):
+        """Fija el ancla en (x, y); la referencia de la cabeza se toma en
+        el siguiente frame."""
+
+        self.anchor = np.array([x, y], dtype=float)
+        self.ref_head = None
+        self.recent.clear()
+        self.state = "FIX"
+        self.offset = np.zeros(2)
+
+    def jitter(self):
+        """Temblor (px, desviacion) de la mirada cruda en el ultimo segundo."""
+
+        if len(self.window) < 10:
+            return None
+
+        pts = np.array([(x, y) for _, x, y in self.window])
+
+        return float(np.sqrt(pts.var(axis=0).sum()))
+
+    def update(self, p, head, now):
+
+        p = np.asarray(p, dtype=float)
+        head = np.asarray(head, dtype=float)
+
+        self.window.append((now, p[0], p[1]))
+
+        while self.window and now - self.window[0][0] > 1.0:
+            self.window.popleft()
+
+        if self.anchor is None:
+            self.hold(p[0], p[1])
+
+        if self.ref_head is None:
+            self.ref_head = head.copy()
+
+        radius = FIX_RADIUS_FRAC * SCREEN_W
+        distance = float(np.linalg.norm(p - self.anchor))
+
+        if distance <= radius:
+
+            self.recent.clear()
+            self.anchor = self.anchor + FIX_DRIFT * (p - self.anchor)
+            self.state = "FIX"
+
+        else:
+
+            self.recent.append(p)
+
+            need = (
+                2 if distance > FIX_BIG_JUMP_MULT * radius
+                else FIX_SACCADE_FRAMES
+            )
+
+            if len(self.recent) >= need:
+
+                pts = np.array(list(self.recent)[-need:])
+                center = pts.mean(axis=0)
+
+                spread = float(
+                    np.max(np.linalg.norm(pts - center, axis=1))
+                )
+
+                # Puntos fuera del radio pero dispersos = ruido, no sacada
+                if spread <= 2.0 * radius:
+
+                    self.hold(center[0], center[1])
+                    self.ref_head = head.copy()
+                    self.state = "SACCADE"
+
+        if HEAD_FINE_ENABLED:
+
+            d = head - self.ref_head
+
+            self.offset = np.clip(
+                np.array([
+                    d[0] * HEAD_FINE_GAIN_X,
+                    d[1] * HEAD_FINE_GAIN_Y
+                ]),
+                -HEAD_FINE_MAX,
+                HEAD_FINE_MAX
+            )
+
+        else:
+
+            self.offset = np.zeros(2)
+
+        return self.anchor + self.offset
+
+
+# ============================================================
 # CURSOR FILTER (One Euro Filter)
 # ============================================================
 
@@ -1376,12 +2113,41 @@ mapper = GazeMapper()
 feature_smoother = FeatureSmoother(FEATURE_HISTORY)
 
 cursor_filter = CursorFilter()
+posture = PL.PostureMonitor()
+posture_text = ""
+fixation = FixationFilter()
 blink_detector = BlinkDetector()
 blink_onset = BlinkOnset()
 freezer = CursorFreezer()
 gesture_detector = GestureDetector()
 volume_controller = VolumeTiltController()
 dwell = DwellClick()
+assist = AdaptiveGazeAssist((SCREEN_W, SCREEN_H))
+
+if assist.load(ASSIST_PATH):
+    print("Assist: " + assist.status() + " | " + assist.detail())
+
+magnet = magnet_logic.MagnetEngine(
+    magnet_logic.UiaScanner(), (SCREEN_W, SCREEN_H),
+    radius=MAGNET_RADIUS_PX, settle=MAGNET_SETTLE_S
+)
+magnet.enabled = MAGNET_ENABLED
+if MAGNET_ENABLED and not magnet.available:
+    print("Iman: falta 'uiautomation'. Instalalo con:  py -m pip install uiautomation")
+
+# Recuadro fino sobre el boton al que se pega el cursor (ventana transparente que deja pasar los clics)
+highlight = None
+if MAGNET_ENABLED and MAGNET_HIGHLIGHT:
+    highlight = overlay_win.HighlightOverlay(color=MAGNET_HIGHLIGHT_COLOR)
+    if not highlight.ok:
+        print("Recuadro del iman no disponible (" + highlight.error + "). Sigue funcionando sin el.")
+        highlight = None
+
+last_set = None          # donde puso el cursor la mirada en el frame anterior
+manual_until = 0.0       # hasta cuando manda el raton
+own_click_until = 0.0    # los clics del propio tracker no cuentan como "verdad"
+btn_prev = False
+assist_text = "-"
 
 calibrated = mapper.load()
 paused = False
@@ -1417,8 +2183,16 @@ print("""
              FACE CONTROLLER
 ========================================
 
-C       Calibrate (full, ~45 s)
+C       Calibrate (full, ~55 s)
 R       Recenter (quick drift fix, ~2 s)
+V       Quick re-anchor (5 points, scale+offset, ~10 s)
+T       Accuracy test (9 points, ~17 s): error, jitter, scale
+G       Apply the gain suggested by the last test
+F       Enable / Disable fixation filter
+H       Enable / Disable head fine adjust
+M       Gaze mode <-> ASSIST mode (mouse is yours; the tracker learns from it)
+X       Forget what the assist has learned
+N       Magnet to buttons/links ON <-> OFF (needs: pip install uiautomation)
 P       Pause / Resume
 A       Enable / Disable actions
 D       Enable / Disable dwell click
@@ -1435,6 +2209,10 @@ Larger tilt     = Faster volume change
 
 The cursor stays still while you blink,
 make a gesture or tilt your head.
+
+While you keep looking around one spot the cursor stays put (fixation);
+it only jumps when your gaze moves to a new place (saccade). After a jump,
+small head movements fine-tune the position.
 
 TIP: if the cursor drifts after a while,
 look at the screen centre and press R.
@@ -1465,6 +2243,10 @@ try:
         volume_text = "NEUTRAL"
         volume_intensity = 0.0
         lock_text = "-"
+        mode_text = "-"
+        raw_text = "-"
+        jitter_text = "-"
+        fine_text = "-"
 
         if data is not None:
 
@@ -1489,16 +2271,19 @@ try:
 
                 cursor_filter.reset()
                 feature_smoother.reset()
+                fixation.reset()
                 dwell.reset()
 
             elif blink_event == "LEFT CLICK":
 
                 if ACTIONS_ENABLED:
+                    own_click_until = now + 0.4
                     pyautogui.click(button="left")
 
             elif blink_event == "RIGHT CLICK":
 
                 if ACTIONS_ENABLED:
+                    own_click_until = now + 0.4
                     pyautogui.click(button="right")
 
             # =============================================
@@ -1535,7 +2320,11 @@ try:
 
                 # Los frames justo antes de congelar ya estan contaminados:
                 # el cursor vuelve a donde estaba un instante antes.
-                if calibrated and not paused:
+                if ASSIST_MODE:
+
+                    freezer.history.clear()
+
+                elif calibrated and not paused:
 
                     target = freezer.rewind(now)
 
@@ -1547,9 +2336,14 @@ try:
                         )
 
                         cursor_filter.set(target[0], target[1], now)
+                        fixation.hold(target[0], target[1])
+
+                    else:
+                        fixation.reset()
 
                 else:
                     freezer.history.clear()
+                    fixation.reset()
 
                 feature_smoother.reset()
                 dwell.reset()
@@ -1581,6 +2375,32 @@ try:
             else:
 
                 smoothed_features = None
+
+            # Detector de cambio de postura (chinrest virtual)
+            try:
+                if (calibrated and not paused and smoothed_features is not None
+                        and mapper.pose_ref is not None):
+
+                    posture.set_reference(mapper.pose_ref)
+                    _st, _px, _ev = posture.update(
+                        time.time(), np.asarray(smoothed_features)[4:8]
+                    )
+
+                    if _ev == "enter":
+                        print(f"Posture changed (~{_px:.0f}px): look at the centre and press R (or V).")
+                        try:
+                            import winsound
+                            winsound.Beep(900, 150)
+                        except Exception:
+                            pass
+                    elif _ev == "leave":
+                        print("Posture back to normal.")
+
+                    posture_text = posture.text()
+                else:
+                    posture_text = ""
+            except Exception:
+                posture_text = ""
 
             # =============================================
             # 5. FACIAL GESTURES
@@ -1649,52 +2469,143 @@ try:
                 and feature_smoother.ready()
             ):
 
-                prediction = mapper.predict(smoothed_features)
+                raw = gaze_to_screen(mapper, smoothed_features)
 
-                if prediction is not None:
+                if raw is not None:
 
-                    x = prediction[0]
-                    y = prediction[1]
+                    raw_text = f"{raw[0]:.0f},{raw[1]:.0f}"
 
-                    x = SCREEN_W / 2 + (x - SCREEN_W / 2) * GAIN_X
-                    y = SCREEN_H / 2 + (y - SCREEN_H / 2) * GAIN_Y
+                    # --- Asistente adaptable: aprende del raton y corrige la mirada ---
+                    raw_free = gaze_to_screen(mapper, smoothed_features, clip=False)
 
-                    x = np.clip(x, 3, SCREEN_W - 3)
-                    y = np.clip(y, 3, SCREEN_H - 3)
+                    mouse_pos = pyautogui.position()
+                    mouse_xy = (mouse_pos[0], mouse_pos[1])
+
+                    btn_down = mouse_button_down()
+                    click_event = btn_down and not btn_prev and now > own_click_until
+                    btn_prev = btn_down
+
+                    if (
+                        not ASSIST_MODE
+                        and last_set is not None
+                        and math.hypot(
+                            mouse_xy[0] - last_set[0],
+                            mouse_xy[1] - last_set[1]
+                        ) > ASSIST_EXTERNAL_PX
+                    ):
+                        manual_until = now + ASSIST_HANDOFF
+
+                    assist.observe(
+                        now,
+                        (raw_free[0], raw_free[1]),
+                        mouse_xy,
+                        ASSIST_MODE or now < manual_until,
+                        click_event
+                    )
+
+                    corrected = assist.correct(raw_free[0], raw_free[1])
+
+                    raw = np.array([
+                        np.clip(corrected[0], 3, SCREEN_W - 3),
+                        np.clip(corrected[1], 3, SCREEN_H - 3)
+                    ])
+
+                    if FIXATION_ENABLED:
+
+                        # Nariz (caracteristicas 4 y 5) = ajuste fino
+                        target_pos = fixation.update(
+                            raw,
+                            smoothed_features[4:6],
+                            now
+                        )
+
+                        mode_text = fixation.state
+
+                        fine_text = (
+                            f"{fixation.offset[0]:+.0f},"
+                            f"{fixation.offset[1]:+.0f}"
+                            if HEAD_FINE_ENABLED else "OFF"
+                        )
+
+                        j = fixation.jitter()
+
+                        if j is not None:
+                            jitter_text = f"{j:.0f}px"
+
+                    else:
+
+                        target_pos = raw
+                        mode_text = "OFF"
+
+                    x = float(np.clip(target_pos[0], 3, SCREEN_W - 3))
+                    y = float(np.clip(target_pos[1], 3, SCREEN_H - 3))
 
                     filtered = cursor_filter.update(x, y, now)
 
-                    pyautogui.moveTo(
-                        int(filtered[0]),
-                        int(filtered[1])
-                    )
+                    final = filtered
 
-                    freezer.remember(now, filtered[0], filtered[1])
+                    if ASSIST_MODE:
 
-                    if DWELL_ENABLED and ACTIONS_ENABLED:
+                        # El cursor es siempre tuyo: la mirada solo se usa para aprender
+                        magnet.reset()
 
-                        if dwell.update(filtered[0], filtered[1]):
+                        if highlight is not None:
+                            highlight.hide()
+                        assist_text = "LEARNING " + assist.status()
+                        last_set = None
+
+                    elif now < manual_until:
+
+                        # Has tocado el ratón: mandas tú; la mirada espera
+                        assist_text = "MANUAL " + assist.status()
+                        magnet.reset()
+
+                        if highlight is not None:
+                            highlight.hide()
+                        cursor_filter.set(mouse_xy[0], mouse_xy[1], now)
+                        fixation.hold(mouse_xy[0], mouse_xy[1])
+                        last_set = None
+
+                    else:
+
+                        final = magnet.update(now, (filtered[0], filtered[1]))
+
+                        if highlight is not None:
+                            highlight.set(magnet.rect())
+
+                        pyautogui.moveTo(
+                            int(final[0]),
+                            int(final[1])
+                        )
+
+                        last_set = (int(final[0]), int(final[1]))
+
+                        freezer.remember(now, final[0], final[1])
+
+                        assist_text = assist.status() + magnet.hud()
+
+                    if DWELL_ENABLED and ACTIONS_ENABLED and not ASSIST_MODE and now >= manual_until:
+
+                        if dwell.update(final[0], final[1]):
+                            own_click_until = now + 0.4
                             pyautogui.click()
 
             # =============================================
             # 8. DRAW IRIS
             # =============================================
 
-            cv2.circle(
-                frame,
-                tuple(data["right_iris"].astype(int)),
-                4,
-                (0, 255, 0),
-                -1
-            )
+            for iris_key, used in (
+                ("right_iris", DOMINANT_EYE in ("left", "both")),
+                ("left_iris", DOMINANT_EYE in ("right", "both"))
+            ):
 
-            cv2.circle(
-                frame,
-                tuple(data["left_iris"].astype(int)),
-                4,
-                (0, 255, 0),
-                -1
-            )
+                cv2.circle(
+                    frame,
+                    tuple(data[iris_key].astype(int)),
+                    6 if used else 3,
+                    (0, 255, 255) if used else (0, 255, 0),
+                    -1
+                )
 
         else:
 
@@ -1736,7 +2647,7 @@ try:
 
             cv2.putText(
                 frame,
-                f"Openness: {data['openness']:.2f}  EAR: {data['ear']:.3f}",
+                f"Openness: {data['openness']:.2f}  EAR: {data['ear']:.3f}  LD: {data['lookdown']:.2f}",
                 (20, 95),
                 cv2.FONT_HERSHEY_SIMPLEX,
                 0.65,
@@ -1801,7 +2712,7 @@ try:
 
         cv2.putText(
             frame,
-            f"GAIN: {GAIN_X:.2f}",
+            f"GAIN: {GAIN_X:.2f}   EYE: {DOMINANT_EYE.upper()}",
             (20, 305),
             cv2.FONT_HERSHEY_SIMPLEX,
             0.65,
@@ -1841,6 +2752,67 @@ try:
                 2
             )
 
+        cv2.putText(
+            frame,
+            f"MODE: {mode_text}   HEAD FINE: {fine_text}",
+            (20, 450),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.65,
+            (0, 255, 0),
+            2
+        )
+
+        cv2.putText(
+            frame,
+            f"CONTROL: {'ASSIST (you use the mouse, it learns)' if ASSIST_MODE else 'GAZE'}",
+            (20, 520),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.6,
+            (255, 200, 0) if ASSIST_MODE else (255, 255, 255),
+            2
+        )
+
+        cv2.putText(
+            frame,
+            assist_text,
+            (20, 550),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.5,
+            (255, 200, 0),
+            1
+        )
+
+        cv2.putText(
+            frame,
+            assist.detail(),
+            (20, 575),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.5,
+            (255, 200, 0),
+            1
+        )
+
+        if posture_text:
+            cv2.putText(
+                frame,
+                posture_text,
+                (20, 605),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.55,
+                (0, 0, 255) if posture.state == "DRIFT" else (0, 200, 0),
+                2 if posture.state == "DRIFT" else 1
+            )
+
+        cv2.putText(
+            frame,
+            f"RAW: {raw_text}   JITTER(1s): {jitter_text}",
+            (20, 485),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.65,
+            (0, 255, 0),
+            2
+        )
+
         cv2.imshow(window, frame)
 
         # =============================================
@@ -1865,10 +2837,12 @@ try:
             feature_smoother.reset()
             blink_onset.reset()
             freezer.history.clear()
+            fixation.reset()
             dwell.reset()
             volume_controller.reset()
 
             if success:
+                assist.reset()  # la correccion aprendida era de la calibracion anterior
                 print("New calibration activated.")
 
         elif key == ord("r"):
@@ -1885,11 +2859,124 @@ try:
                 feature_smoother.reset()
                 blink_onset.reset()
                 freezer.history.clear()
+                fixation.reset()
                 dwell.reset()
                 volume_controller.reset()
 
             else:
                 print("Calibrate first (C).")
+
+        elif key == ord("v"):
+
+            if calibrated:
+
+                paused = True
+
+                quick_fit(cap, tracker, mapper, window)
+
+                paused = False
+
+                cursor_filter.reset()
+                feature_smoother.reset()
+                blink_onset.reset()
+                freezer.history.clear()
+                fixation.reset()
+                dwell.reset()
+                volume_controller.reset()
+
+            else:
+                print("Calibrate first (C).")
+
+        elif key == ord("t"):
+
+            if calibrated:
+
+                paused = True
+
+                accuracy_test(cap, tracker, mapper, window)
+
+                paused = False
+
+                cursor_filter.reset()
+                feature_smoother.reset()
+                blink_onset.reset()
+                freezer.history.clear()
+                fixation.reset()
+                dwell.reset()
+                volume_controller.reset()
+
+            else:
+                print("Calibrate first (C).")
+
+        elif key == ord("g"):
+
+            suggestion = getattr(accuracy_test, "suggestion", None)
+
+            if suggestion is None:
+                print("Run the accuracy test first (T).")
+
+            else:
+
+                GAIN_X, GAIN_Y = suggestion
+
+                fixation.reset()
+                cursor_filter.reset()
+
+                print(
+                    f"Gain applied: X {GAIN_X:.2f}, Y {GAIN_Y:.2f}. "
+                    f"Run T again to check."
+                )
+
+        elif key == ord("f"):
+
+            FIXATION_ENABLED = not FIXATION_ENABLED
+
+            fixation.reset()
+            cursor_filter.reset()
+
+        elif key == ord("h"):
+
+            HEAD_FINE_ENABLED = not HEAD_FINE_ENABLED
+
+            fixation.reset()
+
+        elif key == ord("m"):
+
+            ASSIST_MODE = not ASSIST_MODE
+
+            last_set = None
+            manual_until = 0.0
+            cursor_filter.reset()
+            feature_smoother.reset()
+            fixation.reset()
+            dwell.reset()
+            assist.last_mouse = None
+
+            assist.save(ASSIST_PATH)
+
+            print(
+                "Mode: ASSIST (the mouse is yours; the tracker learns from it)"
+                if ASSIST_MODE else "Mode: GAZE (the cursor follows your eyes, corrected)"
+            )
+
+        elif key == ord("n"):
+
+            magnet.toggle()
+
+            if highlight is not None and not magnet.enabled:
+                highlight.hide()
+
+            print(
+                "Iman a objetivos: " + ("ON" if magnet.enabled else "OFF")
+                + ("" if magnet.available else "  (falta: py -m pip install uiautomation)")
+            )
+
+        elif key == ord("x"):
+
+            assist.reset()
+            assist.save(ASSIST_PATH)
+
+            print("Assist: learned correction cleared.")
 
         elif key == ord("p"):
 
@@ -1897,6 +2984,7 @@ try:
 
             cursor_filter.reset()
             feature_smoother.reset()
+            fixation.reset()
             dwell.reset()
             volume_controller.reset()
 
@@ -1924,6 +3012,10 @@ try:
 
 finally:
 
+    if highlight is not None:
+        highlight.close()
+
+    assist.save(ASSIST_PATH)
     cap.release()
     landmarker.close()
     cv2.destroyAllWindows()
