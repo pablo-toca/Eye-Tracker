@@ -100,3 +100,108 @@ def test_compose_equals_applying_both_in_sequence():
 def test_scale_about_centre_keeps_the_centre_when_offset_is_zero():
     # lo que garantiza que R siga fijando el centro tras una correccion V (R pone el desplazamiento a 0)
     assert P.apply_affine((1.3, 0.0, 0.8, 0.0), 1440, 900, S) == (1440.0, 900.0)
+
+
+# ---------------------------------------------------------------------- PoseCompensator
+import random
+from posture_logic import PoseCompensator
+
+def _pairs(c, n, noise, seed=1):
+    rnd = random.Random(seed)
+    Ktrue = [[0.0, 4000.0, 0, 0], [0, 5000.0, 0, 0]]   # px por unidad de pose (cabeza_y domina)
+    for _ in range(n):
+        dp = [rnd.uniform(-.02, .02), rnd.uniform(-.03, .03), rnd.uniform(-.01, .01), rnd.uniform(-.01, .01)]
+        d = [sum(Ktrue[o][i] * dp[i] for i in range(4)) + rnd.gauss(0, noise) for o in range(2)]
+        c.add(dp, d)
+
+def test_comp_learns_linear_relation():
+    c = PoseCompensator(); _pairs(c, 8, 5.0)
+    assert c.fit() and c.active
+    ox, oy = c.offset([0, 0.02, 0, 0])
+    assert abs(oy - 100) < 40 and abs(ox - 80) < 40
+
+def test_comp_inactive_with_few_pairs_or_noise():
+    c = PoseCompensator(); _pairs(c, 2, 1.0)
+    assert not c.fit() and c.offset([0, .03, 0, 0]) == (0.0, 0.0)
+    r = random.Random(3); c2 = PoseCompensator()
+    for _ in range(8):
+        c2.add([r.uniform(-.03, .03) for _ in range(4)], [r.gauss(0, 120), r.gauss(0, 120)])
+    c2.fit()
+    assert not c2.active
+
+def test_comp_ignores_tiny_moves_and_huge_corrections_and_roundtrips():
+    c = PoseCompensator()
+    assert not c.add([0.0001] * 4, [10, 10])
+    assert not c.add([0, .03, 0, 0], [5000, 0])
+    _pairs(c, 8, 3.0)
+    c.fit()
+    c2 = PoseCompensator.from_dict(c.to_dict())
+    assert c2.active and c2.offset([0, .02, 0, 0]) == c.offset([0, .02, 0, 0])
+    assert max(abs(v) for v in c.offset([0, 5, 0, 0])) <= 0.25 * 2880 + 1
+
+
+# ---------------------------------------------------------------------- DistScale
+from posture_logic import DistScale
+
+def test_dist_scale_learns_slope_and_applies_capped_factor():
+    d = DistScale()
+    for rel in (0.05, -0.08, 0.10, -0.04, 0.07):
+        assert d.add(rel, 1.5 * rel + 0.002)
+    assert d.fit() and d.active and abs(d.k - 1.5) < 0.1
+    assert abs(d.factor(0.1) - 1.15) < 0.02
+    assert d.factor(5.0) == 1.25 and d.factor(-5.0) == 0.75        # tope
+    assert DistScale.from_dict(d.to_dict()).active
+
+
+def test_dist_scale_needs_pairs_ignores_small_moves_and_noise():
+    d = DistScale()
+    assert not d.add(0.005, 0.1) and not d.add(0.1, 0.9)             # cambio de distancia minimo / escala absurda
+    d.add(0.05, 0.07); d.add(-0.05, -0.07)
+    assert not d.fit() and d.factor(0.1) == 1.0
+    r = random.Random(5); n = DistScale()
+    for _ in range(8):
+        n.add(r.choice([-0.1, 0.1]) * r.uniform(.5, 1), r.gauss(0, .1))
+    n.fit()
+    assert not n.active
+
+
+# ---------------------------------------------------------------------- ClickAnchors
+from posture_logic import ClickAnchors
+
+RECT = (1000.0, 500.0, 1060.0, 540.0)      # centro (1030, 520)
+
+def _fill(ca, t0=0.0, n=20, gaze=(1070, 540), rect=RECT, group=1, jitter=0.0):
+    for i in range(n):
+        j = jitter * (1 if i % 2 else -1)
+        ca.push(t0 + i / 30, (gaze[0] + j, gaze[1] + j), [0.1, 0.2, 0.3, 0.4], 0.21, rect, group)
+    return t0 + n / 30
+
+
+def test_click_anchor_returns_residual_pose_and_distance():
+    ca = ClickAnchors()
+    t = _fill(ca)
+    pose, dist, res = ca.evaluate(t)
+    assert abs(res[0] - (-40)) < 1e-6 and abs(res[1] - (-20)) < 1e-6      # centro - mirada
+    assert pose == [0.1, 0.2, 0.3, 0.4] and abs(dist - 0.21) < 1e-9
+
+
+def test_click_anchor_rejects_ambiguous_or_unreliable_cases():
+    for kw in (dict(group=2), dict(rect=None), dict(rect=(0.0, 0.0, 400.0, 300.0)),
+               dict(gaze=(1400, 900)), dict(jitter=80.0)):
+        ca = ClickAnchors()
+        assert ca.evaluate(_fill(ca, **kw)) is None, kw
+    ca = ClickAnchors(); ca.push(0.0, (1, 1), [0, 0, 0, 0], 0.2, RECT)
+    assert ca.evaluate(0.1) is None                                         # pocas muestras
+    ca = ClickAnchors(); _fill(ca, n=10)
+    for i in range(10):                                                     # el boton cambia dentro de la ventana
+        ca.push(0.34 + i / 30, (1070, 540), [0, 0, 0, 0], 0.2, (1050.0, 500.0, 1110.0, 540.0))
+    assert ca.evaluate(0.7) is None
+
+
+def test_click_anchor_min_gap_between_anchors():
+    ca = ClickAnchors()
+    t = _fill(ca)
+    assert ca.evaluate(t) is not None
+    assert ca.evaluate(t + 0.5) is None
+    t2 = _fill(ca, t0=t + 4.0)
+    assert ca.evaluate(t2) is not None

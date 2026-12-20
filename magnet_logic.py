@@ -94,6 +94,38 @@ def choose(gaze, targets, screen, radius=220.0, max_area_frac=0.20, min_size=8.0
     return best
 
 
+def _overlap_frac(a, b):
+    """Fraccion del mas pequeño de los dos rectangulos que queda cubierta por el otro."""
+    w = min(a.right, b.right) - max(a.left, b.left)
+    h = min(a.bottom, b.bottom) - max(a.top, b.top)
+    if w <= 0 or h <= 0:
+        return 0.0
+    return (w * h) / max(min(a.area, b.area), 1.0)
+
+
+def cluster(home, targets, radius=110.0, small=(140.0, 70.0), max_n=3, min_size=8.0):
+    """Grupo de botones pequeños y juntos alrededor de 'home' (home va primero, luego los mas cercanos).
+    Se ignoran los grandes (filas, paneles), los que se solapan con home (un icono dentro de su boton) y
+    los que quedan a mas de 'radius' px de centro a centro. Devuelve [home] si no hay grupo."""
+    if home.width > small[0] or home.height > small[1]:
+        return [home]
+    hx, hy = (home.left + home.right) / 2.0, (home.top + home.bottom) / 2.0
+    near, seen = [], {home.key}
+    for c in targets:
+        if c.key in seen or c.kind not in KIND_WEIGHT:
+            continue
+        if c.width < min_size or c.height < min_size or c.width > small[0] or c.height > small[1]:
+            continue
+        if _overlap_frac(home, c) > 0.5:
+            continue
+        d = math.hypot((c.left + c.right) / 2.0 - hx, (c.top + c.bottom) / 2.0 - hy)
+        if d <= radius:
+            seen.add(c.key)
+            near.append((d, c))
+    near.sort(key=lambda it: it[0])
+    return [home] + [c for _, c in near[:max(max_n - 1, 0)]]
+
+
 def snap_point(t, gaze, small=(140.0, 70.0), margin=None):
     """Donde poner el cursor: el centro si el objetivo es pequeño; si es grande (boton enorme, fila de lista,
     caja de texto), el punto mas cercano a la mirada pero BIEN dentro (no en el borde, donde el clic falla)."""
@@ -145,13 +177,17 @@ class MagnetEngine:
 
     def __init__(self, scanner, screen, radius=220.0, stable_px=70.0, settle=0.18, release_px=120.0, max_age=4.0,
                  hop_radius=90.0, far_px=260.0, edge_start=0.5, edge_boost=2.2,
-                 dead_px=30.0, smooth_s=0.25, hop_cooldown=0.22, inside_px=12.0, leave_px=8.0):
+                 dead_px=30.0, smooth_s=0.25, hop_cooldown=0.22, inside_px=12.0, leave_px=8.0,
+                 scan=False, scan_home_s=0.8, scan_step_s=0.5, scan_radius=110.0, scan_gaze_px=45.0, scan_max=3):
         self.scanner, self.screen = scanner, (float(screen[0]), float(screen[1]))
         self.radius, self.stable_px, self.settle, self.release_px, self.max_age = radius, stable_px, settle, release_px, max_age
         self.hop_radius, self.far_px, self.edge_start, self.edge_boost = hop_radius, far_px, edge_start, edge_boost
         # saltos entre vecinos: zona muerta alrededor del boton actual, mirada suavizada y un salto como maximo cada hop_cooldown
         self.dead_px, self.smooth_s, self.hop_cooldown = dead_px, smooth_s, hop_cooldown
         self.inside_px, self.leave_px = inside_px, leave_px   # dentro de un vecino al menos inside_px y a mas de leave_px del actual -> salta
+        # barrido en grupos de botones juntos: el cursor pasa de uno a otro (el mas cercano primero y mas rato)
+        self.scan_on, self.scan_home_s, self.scan_step_s = bool(scan), scan_home_s, scan_step_s
+        self.scan_radius, self.scan_gaze_px, self.scan_max = scan_radius, scan_gaze_px, scan_max
         self.enabled = True
         self._lock = threading.Lock()
         self.reset()
@@ -166,11 +202,36 @@ class MagnetEngine:
         self.hist, self.last_hop, self.hops = deque(), -1e9, 0
         self.scan_ms = 0.0
         self.last_error = ""
+        self.scan_list, self.scan_i, self.scan_t0, self.scan_ref = [], 0, 0.0, None
+        self.group_n = 1
+        self.scan_hold_until, self.scans, self._last_now = 0.0, 0, None
 
     def toggle(self):
         self.enabled = not self.enabled
         self.reset()
         return self.enabled
+
+    def toggle_scan(self):
+        self.scan_on = not self.scan_on
+        self.scan_list, self.scan_i, self.scan_ref = [], 0, None
+        if self.scan_on and self.target is not None:
+            self._set_cluster(self.target, self._last_now if self._last_now is not None else 0.0)
+        return self.scan_on
+
+    @property
+    def scanning(self):
+        """True si ahora mismo el cursor esta recorriendo un grupo de botones."""
+        return bool(self.enabled and self.scan_on and self.target is not None and len(self.scan_list) >= 2)
+
+    def hold_scan(self, now, secs):
+        """Congela el barrido en el boton actual durante 'secs' (parpadeo en curso, clic reciente)."""
+        self.scan_hold_until = max(self.scan_hold_until, now + secs)
+
+    def _set_cluster(self, home, now):
+        lst = cluster(home, self.cache, self.scan_radius, max_n=self.scan_max)
+        self.group_n = len(lst)                 # cuantos botones pequeños hay juntos (ambiguo si > 1)
+        self.scan_list = lst if self.scan_on else [home]
+        self.scan_i, self.scan_t0, self.scan_ref = 0, now, None
 
     @property
     def available(self):
@@ -210,6 +271,11 @@ class MagnetEngine:
         if not self.enabled or not self.available:
             return pos
 
+        # el tiempo que el tracker estuvo congelado (parpadeo) no cuenta para el barrido
+        if self._last_now is not None and now - self._last_now > 0.15:
+            self.scan_t0 += now - self._last_now
+        self._last_now = now
+
         # 1. recoger un resultado listo
         with self._lock:
             res, self.result = self.result, None
@@ -230,6 +296,7 @@ class MagnetEngine:
                     self.c0 = snap_point(t, ea)
                     self.point, self.snap_at, self.snapped_t = self.c0, (pos[0], pos[1]), now
                     self.hist.clear()
+                    self._set_cluster(t, now)
 
         # 2. pegado: el movimiento RELATIVO de la mirada (suavizado) salta entre vecinos, de uno en uno;
         #    se suelta al irse lejos
@@ -243,21 +310,49 @@ class MagnetEngine:
             moved = math.hypot(pos[0] - self.origin[0], pos[1] - self.origin[1])
             cur = self.target
             t = cur
+            if self.scan_ref is None:
+                self.scan_ref = v
+            scanning = self.scan_on and len(self.scan_list) >= 2
             if moved > self.far_px:
                 t = None
-            elif now - self.last_hop >= self.hop_cooldown:
-                dcur = cur.distance(v[0], v[1])
-                if dcur > self.dead_px:
-                    # la mirada ha salido del boton actual (mas la zona muerta): ¿hay otro mas cercano?
-                    t = choose(v, self.cache, self.screen, self.hop_radius)
-                elif dcur > self.leave_px:
-                    # aun en la zona muerta, pero claramente DENTRO de otro boton: el vecino gana
-                    inner = [c for c in self.cache if c.key != cur.key and c.kind in KIND_WEIGHT
-                             and c.depth(v[0], v[1]) >= self.inside_px and c.area <= 0.2 * self.screen[0] * self.screen[1]]
-                    if inner:
-                        t = max(inner, key=lambda c: c.depth(v[0], v[1]))
-                if t is not None and t.key != cur.key:
-                    self.last_hop, self.hops = now, self.hops + 1
+            else:
+                # con barrido activo, la mirada solo manda si se ha movido claramente desde el ultimo cambio
+                if scanning:
+                    dm = math.hypot(v[0] - self.scan_ref[0], v[1] - self.scan_ref[1])
+                    gaze_moved = dm > self.scan_gaze_px
+                    if not gaze_moved and dm > 0.45 * self.scan_gaze_px and cur.depth(v[0], v[1]) < 0:
+                        # un movimiento moderado que acaba DENTRO de otro boton tambien cuenta como "he mirado alli"
+                        gaze_moved = any(c.key != cur.key and c.kind in KIND_WEIGHT and c.depth(v[0], v[1]) >= self.inside_px
+                                         for c in self.cache)
+                else:
+                    gaze_moved = True
+                if gaze_moved and now - self.last_hop >= self.hop_cooldown:
+                    dcur = cur.distance(v[0], v[1])
+                    if dcur > self.dead_px:
+                        # la mirada ha salido del boton actual (mas la zona muerta): ¿hay otro mas cercano?
+                        t = choose(v, self.cache, self.screen, self.hop_radius)
+                    elif dcur > self.leave_px:
+                        # aun en la zona muerta, pero claramente DENTRO de otro boton: el vecino gana
+                        inner = [c for c in self.cache if c.key != cur.key and c.kind in KIND_WEIGHT
+                                 and c.depth(v[0], v[1]) >= self.inside_px and c.area <= 0.2 * self.screen[0] * self.screen[1]]
+                        if inner:
+                            t = max(inner, key=lambda c: c.depth(v[0], v[1]))
+                    if t is not None and t.key != cur.key:
+                        self.last_hop, self.hops = now, self.hops + 1
+                        self._set_cluster(t, now)       # la mirada eligio: este es el nuevo "inicio" del grupo
+                    elif t is not None:
+                        # la mirada confirma el boton actual: se reinicia su tiempo y la referencia
+                        self.scan_ref, self.scan_t0 = v, now
+                if scanning and t is not None and t.key == cur.key:
+                    if now < self.scan_hold_until:
+                        self.scan_t0 = now              # en espera (parpadeo/clic): el boton actual conserva su tiempo
+                    else:
+                        dwell = self.scan_home_s if self.scan_i == 0 else self.scan_step_s
+                        if now - self.scan_t0 >= dwell:
+                            self.scan_i = (self.scan_i + 1) % len(self.scan_list)
+                            t = self.scan_list[self.scan_i]
+                            self.scan_t0, self.scan_ref, self.last_hop = now, v, now
+                            self.scans += 1
             if t is None:
                 self._release(now, pos)
             else:
@@ -294,7 +389,8 @@ class MagnetEngine:
             return " | iman: instala uiautomation"
         if self.target is not None:
             nm = (self.target.name or "")[:24]
-            return f" | IMAN {self.target.kind} {nm}".rstrip()
+            sc = f" BARRIDO {self.scan_i + 1}/{len(self.scan_list)}" if self.scanning else ""
+            return f" | IMAN {self.target.kind} {nm}{sc}".rstrip()
         return f" | iman {'...' if self.pending else 'listo'} ({self.scan_ms:.0f}ms)"
 
 

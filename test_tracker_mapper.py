@@ -116,3 +116,48 @@ def test_affine_identity_default_pose_ref_recenter_and_roundtrip(tmp_path):
     assert m2.load()
     assert tuple(m2.affine) == tuple(m.affine)
     assert np.allclose(m2.pose_ref, m.pose_ref)
+
+
+def test_note_anchor_learns_and_persists(tmp_path):
+    rng = np.random.default_rng(12)
+    X, Y, G = make_data(rng, per=8)
+    ns = load_namespace(tmp_path, appearance=False)
+    m = ns["GazeMapper"]()
+    m.fit(X, Y, G)
+    assert not m.comp.active and m.comp.pairs == []
+    base = m.pose_ref.copy()
+    r = np.random.default_rng(2)
+    for _ in range(6):
+        pose = base + np.array([r.uniform(-.02, .02), r.uniform(-.03, .03), 0, 0])
+        d = (0.0, 5000.0 * (pose[1] - m.pose_ref[1]))     # la deriva real depende de cabeza_y
+        m.note_anchor(pose, d)
+        m.pose_ref = pose
+    assert m.comp.active, m.comp.status()
+    m.save()
+    m2 = ns["GazeMapper"](); assert m2.load()
+    assert m2.comp.active and len(m2.comp.pairs) == len(m.comp.pairs)
+    m.fit(X, Y, G)   # una calibracion nueva olvida lo aprendido
+    assert m.comp.pairs == [] and not m.comp.active
+
+
+def test_dist_scale_in_mapper_learns_applies_and_persists(tmp_path):
+    rng = np.random.default_rng(13)
+    X, Y, G = make_data(rng, per=8)
+    ns = load_namespace(tmp_path, appearance=False)
+    m = ns["GazeMapper"]()
+    m.fit(X, Y, G)
+    assert m.scale_factor() == 1.0 and m.dist_ref is None
+    m.dist_ref = 0.20
+    for rel, s in ((0.06, 0.09), (-0.08, -0.12), (0.10, 0.15), (-0.05, -0.075)):   # la escala sigue a la distancia (k=1.5)
+        m.dist_now = 0.20 * (1 + rel)
+        m.note_scale(m.dist_now, s)
+    assert m.dscale.active and abs(m.dscale.k - 1.5) < 0.2
+    m.dist_now = 0.22
+    assert abs(m.scale_factor() - 1.15) < 0.03
+    m.dist_now = None
+    assert m.scale_factor() == 1.0
+    m.save()
+    m2 = ns["GazeMapper"]()
+    assert m2.load() and m2.dscale.active and abs(m2.dist_ref - 0.20) < 1e-9
+    m.fit(X, Y, G)
+    assert not m.dscale.active and m.dist_ref is None

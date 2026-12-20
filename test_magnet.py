@@ -262,3 +262,104 @@ def test_rect_of_the_selected_element_for_the_highlight():
     assert eng.rect() == (1000.0, 500.0, 1060.0, 540.0)
     eng.toggle()
     assert eng.rect() is None
+
+
+# ---------------------------------------------------------------- barrido en grupos de botones
+def row3():
+    return [T("Button", 1000 + 50 * i, 500, 1040 + 50 * i, 540, f"b{i}") for i in range(3)]   # 40 px, separados 10 px
+
+
+def trace(eng, pos, t0, secs, step=1 / 30):
+    """Avanza el motor y devuelve [(tiempo, clave_del_objetivo)] en cada cambio de objetivo."""
+    t, out, last = t0, [], "x"
+    for _ in range(int(secs / step)):
+        eng.update(t, pos, sync=True)
+        k = eng.target.key if eng.target is not None else None
+        if k != last:
+            out.append((t, k))
+            last = k
+        t += step
+    return out, t
+
+
+def test_cluster_picks_home_plus_nearest_small_neighbours_only():
+    r = row3()
+    panel = T("ListItem", 900, 480, 1500, 560, "fila")                     # ancha: no es un boton pequeño
+    icon = T("Button", 1010, 510, 1030, 530, "icono")                      # dentro de r[0]: se solapa
+    far = T("Button", 1600, 500, 1640, 540, "lejos")
+    c = M.cluster(r[0], [r[0], r[1], r[2], panel, icon, far], max_n=3)
+    assert [x.key for x in c] == [r[0].key, r[1].key, r[2].key]
+    assert [x.key for x in M.cluster(r[0], r, max_n=2)] == [r[0].key, r[1].key]
+    assert M.cluster(panel, r + [panel]) == [panel]                         # un elemento grande no forma grupo
+    assert M.cluster(r[0], [r[0], far]) == [r[0]]                           # solo, sin vecinos cercanos
+
+
+def test_scan_is_off_by_default():
+    eng = M.MagnetEngine(Fake(row3()), S)
+    tr, t = trace(eng, (1020, 560), 0.0, 3.0)
+    assert len(tr) == 2 and not eng.scanning and eng.scans == 0            # None -> primer boton y ya
+
+
+def test_scan_cycles_home_longer_then_neighbours_and_wraps():
+    r = row3()
+    eng = M.MagnetEngine(Fake(r), S, scan=True)
+    tr, t = trace(eng, (1020, 560), 0.0, 3.5)
+    keys = [k for _, k in tr if k is not None]
+    assert keys[:5] == [r[0].key, r[1].key, r[2].key, r[0].key, r[1].key]
+    times = [tt for tt, k in tr if k is not None]
+    assert 0.7 <= times[1] - times[0] <= 0.95                               # el mas cercano se queda ~0,8 s
+    assert 0.4 <= times[2] - times[1] <= 0.65 and 0.4 <= times[3] - times[2] <= 0.65
+    assert eng.scanning and "BARRIDO" in eng.hud()
+
+
+def test_scan_holds_while_blinking_and_resumes_with_a_full_dwell():
+    r = row3()
+    eng = M.MagnetEngine(Fake(r), S, scan=True)
+    out, t = drive(eng, (1020, 560), 0.0, 0.4)
+    assert eng.target is r[0]
+    eng.hold_scan(t, 2.0)                                                   # parpadeo/clic: nada se mueve
+    out, t = drive(eng, (1020, 560), t, 1.9)
+    assert eng.target is r[0]
+    out, t = drive(eng, (1020, 560), t, 0.5)                                # ya sin espera: aun no ha pasado el tiempo completo
+    assert eng.target is r[0]
+    out, t = drive(eng, (1020, 560), t, 0.5)
+    assert eng.target is r[1]
+
+
+def test_scan_ignores_time_lost_while_the_tracker_was_frozen():
+    r = row3()
+    eng = M.MagnetEngine(Fake(r), S, scan=True)
+    out, t = drive(eng, (1020, 560), 0.0, 0.5)
+    assert eng.target is r[0]
+    t += 1.0                                                                # congelado: no se llama a update
+    eng.update(t, (1020, 560), sync=True)
+    assert eng.target is r[0]
+
+
+def test_scan_gaze_movement_overrides_and_starts_a_new_group_there():
+    r = row3()
+    eng = M.MagnetEngine(Fake(r), S, scan=True)
+    out, t = drive(eng, (1020, 560), 0.0, 0.5)
+    out, t = drive(eng, (1120, 560), t, 0.7)                                # la mirada va al tercero (100 px)
+    assert eng.target is r[2]
+    assert eng.scan_i == 0 and eng.scan_list[0] is r[2]
+    out, t = drive(eng, (1120, 560), t, 0.4)                                # y ahi se queda el tiempo de "inicio"
+    assert eng.target is r[2]
+
+
+def test_scan_does_not_start_for_an_isolated_button_or_a_big_block():
+    eng = M.MagnetEngine(Fake([T("Button", 1000, 500, 1060, 540)]), S, scan=True)
+    tr, t = trace(eng, (1020, 560), 0.0, 3.0)
+    assert not eng.scanning and len(tr) == 2
+    eng2 = M.MagnetEngine(Fake([T("ListItem", 900, 480, 1500, 560)]), S, scan=True)
+    tr, t = trace(eng2, (1100, 520), 0.0, 3.0)
+    assert not eng2.scanning
+
+
+def test_toggle_scan_on_and_off_while_snapped():
+    r = row3()
+    eng = M.MagnetEngine(Fake(r), S)
+    out, t = drive(eng, (1020, 560), 0.0, 0.5)
+    assert not eng.scanning
+    assert eng.toggle_scan() is True and eng.scanning
+    assert eng.toggle_scan() is False and not eng.scanning

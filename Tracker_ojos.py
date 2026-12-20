@@ -104,8 +104,8 @@ BLINK_COOLDOWN = 0.65
 # mas robustos que el EAR (no se confunden al mirar abajo ni con la forma del
 # ojo de cada persona). Pon False para volver al EAR.
 USE_BLINK_BLENDSHAPE = True
-OPENNESS_CLOSED = 0.68    # por debajo = ojo cerrado
-OPENNESS_OPEN = 0.82      # por encima = ojo abierto (histeresis)
+OPENNESS_CLOSED = 0.55    # por debajo = ojo cerrado
+OPENNESS_OPEN = 0.75      # por encima = ojo abierto (histeresis)
 
 # Al mirar ABAJO los parpados bajan y la apertura sale menor sin que sea un
 # parpadeo (en tus pruebas: apertura ~0.68 con mirada-abajo ~0.65 en el borde
@@ -221,6 +221,14 @@ MAGNET_RADIUS_PX = 220     # a cuanta distancia de la mirada busca objetivos
 MAGNET_HIGHLIGHT = "--no-highlight" not in sys.argv   # recuadro sobre el boton elegido (--no-highlight lo quita)
 MAGNET_HIGHLIGHT_COLOR = "#00e5ff"
 MAGNET_SETTLE_S = 0.18     # la mirada debe quedarse quieta este tiempo antes de buscar
+# Barrido en grupos de 2-3 botones juntos: el cursor pasa de uno a otro (el mas cercano primero y mas rato).
+# Se detiene al parpadear / hacer clic y si la mirada se mueve claramente. Tecla B = activar/desactivar.
+MAGNET_SCAN = "--no-scan" not in sys.argv
+SCAN_HOME_S = 0.8          # tiempo en el boton mas cercano a la mirada
+SCAN_STEP_S = 0.5          # tiempo en cada uno de los demas
+SCAN_HOLD_AFTER_BLINK = 0.9    # el barrido espera tras un parpadeo (cubre el doble parpadeo)
+SCAN_HOLD_AFTER_CLICK = 1.5
+CLICK_ANCHORS = "--no-click-anchors" not in sys.argv   # aprender de los clics (solo botones pequeños y claros)
 
 
 GESTURE_KEYS = {
@@ -529,7 +537,10 @@ class FaceTracker:
             "lookdown": lookdown,
             "blendshapes": blendshapes,
             "right_iris": right_iris,
-            "left_iris": left_iris
+            "left_iris": left_iris,
+            "dist": float(np.linalg.norm(
+                get_point(lm, 33, width, height) - get_point(lm, 263, width, height)
+            ) / max(width, 1))
         }
 
 
@@ -593,6 +604,10 @@ class GazeMapper:
         self.app_w = 0.0       # peso con el que se mezcla
         self.affine = PL.IDENTITY   # escala+desplazamiento del reanclaje rapido (V)
         self.pose_ref = None        # pose de cabeza/nariz de referencia
+        self.comp = PL.PoseCompensator((SCREEN_W, SCREEN_H))  # aprende pixeles por cambio de pose
+        self.dscale = PL.DistScale()   # aprende cuanto cambia la escala al acercarte/alejarte de la camara
+        self.dist_ref = None           # distancia (separacion entre ojos / ancho de imagen) del ultimo ancla
+        self.dist_now = None           # distancia actual (la pone el bucle principal)
 
     def design(self, X):
 
@@ -710,6 +725,9 @@ class GazeMapper:
         self.W = self._solve(A, Y, self.ridge_scale)
         self.bias = np.zeros(2)
         self.affine = PL.IDENTITY
+        self.comp.reset()
+        self.dscale.reset()
+        self.dist_ref = None
         try:
             self.pose_ref = np.asarray(X)[:, 4:8].mean(axis=0)
         except Exception:
@@ -789,6 +807,38 @@ class GazeMapper:
 
         return self._raw(features) + self.bias
 
+    def scale_factor(self):
+        """Factor de escala (1.0 = nada) segun cuanto ha cambiado la distancia a la camara desde el ultimo ancla."""
+        if not self.dscale.active or not self.dist_ref or not self.dist_now:
+            return 1.0
+        return self.dscale.factor((self.dist_now - self.dist_ref) / self.dist_ref)
+
+    def note_scale(self, dist, scale_obs):
+        """Un V aporta: cuanto cambio la distancia y cuanta escala hizo falta (ademas de la ya aplicada)."""
+        if not self.dist_ref or not dist:
+            return
+        try:
+            rel = (float(dist) - self.dist_ref) / self.dist_ref
+            applied = self.dscale.factor(rel) - 1.0
+            if self.dscale.add(rel, applied + float(scale_obs)):
+                self.dscale.fit()
+        except Exception:
+            pass
+
+    def note_anchor(self, pose, residual):
+        """Cada R / V aporta un dato: cuanto cambio la pose desde el ancla anterior y cuanta
+        correccion hizo falta (ademas de la que ya se aplicaba por compensacion)."""
+        if self.pose_ref is None:
+            return
+        try:
+            dp = np.asarray(pose, dtype=float) - np.asarray(self.pose_ref, dtype=float)
+            applied = self.comp.offset(dp)
+            D = (applied[0] + float(residual[0]), applied[1] + float(residual[1]))
+            if self.comp.add(dp, D):
+                self.comp.fit()
+        except Exception:
+            pass
+
     def recenter(self, features, target):
         """Correccion de deriva: fija el desplazamiento para que mirar al
         punto 'target' devuelva exactamente ese punto."""
@@ -824,7 +874,10 @@ class GazeMapper:
             "eye_mode": DOMINANT_EYE,
             "app_w": self.app_w,
             "affine": [float(v) for v in self.affine],
-            "pose_ref": None if self.pose_ref is None else [float(v) for v in self.pose_ref]
+            "pose_ref": None if self.pose_ref is None else [float(v) for v in self.pose_ref],
+            "comp": self.comp.to_dict(),
+            "dist_ref": self.dist_ref,
+            "dscale": self.dscale.to_dict()
         }
 
         with open(CALIB_PATH, "w") as f:
@@ -872,6 +925,10 @@ class GazeMapper:
             self.affine = tuple(float(v) for v in data.get("affine", PL.IDENTITY))
             pr = data.get("pose_ref")
             self.pose_ref = None if pr is None else np.array(pr, dtype=float)
+            self.comp = PL.PoseCompensator.from_dict(data.get("comp"), (SCREEN_W, SCREEN_H))
+            self.dscale = PL.DistScale.from_dict(data.get("dscale"))
+            dr = data.get("dist_ref")
+            self.dist_ref = None if dr is None else float(dr)
 
             self.app, self.app_w = None, 0.0
 
@@ -923,6 +980,16 @@ def gaze_to_screen(mapper, features, clip=True):
     y = SCREEN_H / 2 + uy * SCREEN_H / 2
 
     x, y = PL.apply_affine(mapper.affine, x, y, (SCREEN_W, SCREEN_H))
+
+    f = mapper.scale_factor()
+    if f != 1.0:
+        x = SCREEN_W / 2 + f * (x - SCREEN_W / 2)
+        y = SCREEN_H / 2 + f * (y - SCREEN_H / 2)
+
+    if mapper.comp.active and mapper.pose_ref is not None:
+        dx, dy = mapper.comp.offset(np.asarray(features, dtype=float)[4:8] - mapper.pose_ref)
+        x += dx
+        y += dy
 
     if not clip:
         return np.array([x, y])
@@ -1012,6 +1079,7 @@ def collect_point(cap, tracker, window, target, title, subtitle):
     faces = 0
     open_sum = 0.0
     down_sum = 0.0
+    dists = []
 
     while True:
 
@@ -1078,6 +1146,8 @@ def collect_point(cap, tracker, window, target, title, subtitle):
             and data["openness"] >= OPENNESS_OPEN
         ):
             samples.append(data["features"])
+            if data.get("dist"):
+                dists.append(data["dist"])
 
         if elapsed >= total:
             break
@@ -1091,12 +1161,14 @@ def collect_point(cap, tracker, window, target, title, subtitle):
     )
 
     collect_point.last_fps = frames / max(elapsed, 1e-3)
+    collect_point.last_dist = float(np.median(dists)) if dists else None
 
     return samples
 
 
 collect_point.last_stats = (0, 0, 0.0, 0.0)
 collect_point.last_fps = 0.0
+collect_point.last_dist = None
 
 
 def stats_text():
@@ -1122,6 +1194,7 @@ def calibrate(cap, tracker, mapper, window):
     all_features = []
     all_targets = []
     all_groups = []
+    cal_dists = []
 
     try:
 
@@ -1171,6 +1244,9 @@ def calibrate(cap, tracker, mapper, window):
 
             kept = trim_outliers(samples)
 
+            if collect_point.last_dist:
+                cal_dists.append(collect_point.last_dist)
+
             for row in kept:
                 all_features.append(row)
                 all_targets.append(target)
@@ -1182,6 +1258,7 @@ def calibrate(cap, tracker, mapper, window):
             )
 
         mapper.fit(all_features, all_targets, all_groups)
+        mapper.dist_ref = float(np.median(cal_dists)) if cal_dists else None
 
         mapper.save()
 
@@ -1226,8 +1303,20 @@ def recenter(cap, tracker, mapper, window):
 
         feature = np.median(trim_outliers(samples), axis=0)
 
+        d_now = collect_point.last_dist
+        mapper.dist_now = d_now or mapper.dist_now
+
+        try:
+            before = gaze_to_screen(mapper, feature, clip=False)
+            mapper.note_anchor(feature[4:8], (target[0] - before[0], target[1] - before[1]))
+        except Exception:
+            pass
+
         mapper.recenter(feature, target)
+        if d_now:
+            mapper.dist_ref = d_now
         mapper.save()
+        print(mapper.comp.status())
 
         if float(np.max(np.abs(mapper.bias))) > 0.15 * SCREEN_W:
             print(
@@ -1255,7 +1344,7 @@ def quick_fit(cap, tracker, mapper, window):
     fr = [(0.5, 0.5), (0.08, 0.5), (0.92, 0.5), (0.5, 0.08), (0.5, 0.92)]
     targets = [(int(SCREEN_W * a), int(SCREEN_H * b)) for a, b in fr]
 
-    preds_mean, used_targets, poses = [], [], []
+    preds_mean, used_targets, poses, qdists = [], [], [], []
 
     try:
 
@@ -1285,6 +1374,9 @@ def quick_fit(cap, tracker, mapper, window):
                 continue
 
             S = trim_outliers(samples)
+            mapper.dist_now = collect_point.last_dist or mapper.dist_now
+            if collect_point.last_dist:
+                qdists.append(collect_point.last_dist)
             P = np.array([gaze_to_screen(mapper, f, clip=False) for f in S])
 
             preds_mean.append(P.mean(axis=0))
@@ -1311,9 +1403,20 @@ def quick_fit(cap, tracker, mapper, window):
             print("No real improvement (<5%). Nothing changed.")
             return False
 
+        pose_now = np.median(np.array(poses), axis=0)
+        mapper.note_anchor(pose_now, (new[1], new[3]))
+        if qdists:
+            d_now = float(np.median(qdists))
+            mapper.dist_now = d_now
+            if mapper.dist_ref:
+                mapper.note_scale(d_now, (new[0] + new[2]) / 2.0 - 1.0)
         mapper.affine = PL.compose(mapper.affine, new)
-        mapper.pose_ref = np.median(np.array(poses), axis=0)
+        mapper.pose_ref = pose_now
+        if qdists:
+            mapper.dist_ref = float(np.median(qdists))
         mapper.save()
+        print(mapper.comp.status())
+        print(mapper.dscale.status())
 
         print("Applied. Run T to check.")
         return True
@@ -1339,6 +1442,7 @@ def accuracy_test(cap, tracker, mapper, window):
 
     rows = []
     assisted_errors = []
+    t_dists = []
 
     try:
 
@@ -1387,6 +1491,10 @@ def accuracy_test(cap, tracker, mapper, window):
                 continue
 
             S = trim_outliers(samples)
+
+            if collect_point.last_dist:
+                t_dists.append(collect_point.last_dist)
+                mapper.dist_now = collect_point.last_dist
 
             preds = np.array([gaze_to_screen(mapper, f, clip=False) for f in S])
 
@@ -1536,6 +1644,23 @@ def accuracy_test(cap, tracker, mapper, window):
             )
 
         accuracy_test.previous = (means, feats)
+
+    # Distancia a la camara (separacion entre ojos / ancho de la imagen): mayor = mas cerca
+    if t_dists:
+
+        d_test = float(np.median(t_dists))
+        txt = f"Distancia a la camara: {d_test:.3f}"
+
+        if mapper.dist_ref:
+            txt += f" ({100 * (d_test - mapper.dist_ref) / mapper.dist_ref:+.1f}% respecto al ultimo ancla)"
+
+        prev_d = getattr(accuracy_test, "previous_dist", None)
+
+        if prev_d:
+            txt += f" | {100 * (d_test - prev_d) / prev_d:+.1f}% respecto al test anterior"
+
+        print(txt)
+        accuracy_test.previous_dist = d_test
 
     return True
 
@@ -2113,8 +2238,34 @@ mapper = GazeMapper()
 feature_smoother = FeatureSmoother(FEATURE_HISTORY)
 
 cursor_filter = CursorFilter()
+def learn_from_click(t_ref, now):
+    """Convierte un clic en un ancla para el compensador de postura (si es fiable). No cambia el mapeo."""
+    global last_anchor_save
+
+    if not CLICK_ANCHORS or not calibrated or ASSIST_MODE or mapper.pose_ref is None:
+        return
+
+    res = click_anchors.evaluate(t_ref, now)
+
+    if res is None:
+        return
+
+    pose, dist, residual = res
+
+    before = len(mapper.comp.pairs)
+    mapper.note_anchor(pose, residual)
+
+    if len(mapper.comp.pairs) != before and now - last_anchor_save > 20:
+        last_anchor_save = now
+        mapper.save()
+
+
 posture = PL.PostureMonitor()
 posture_text = ""
+dist_ema = None   # distancia a la camara suavizada (separacion entre ojos / ancho)
+click_anchors = PL.ClickAnchors()   # cada clic con los ojos = pista de donde mirabas
+blink_t0 = None                     # inicio del primer parpadeo del clic en curso
+last_anchor_save = 0.0
 fixation = FixationFilter()
 blink_detector = BlinkDetector()
 blink_onset = BlinkOnset()
@@ -2129,7 +2280,8 @@ if assist.load(ASSIST_PATH):
 
 magnet = magnet_logic.MagnetEngine(
     magnet_logic.UiaScanner(), (SCREEN_W, SCREEN_H),
-    radius=MAGNET_RADIUS_PX, settle=MAGNET_SETTLE_S
+    radius=MAGNET_RADIUS_PX, settle=MAGNET_SETTLE_S,
+    scan=MAGNET_SCAN, scan_home_s=SCAN_HOME_S, scan_step_s=SCAN_STEP_S
 )
 magnet.enabled = MAGNET_ENABLED
 if MAGNET_ENABLED and not magnet.available:
@@ -2193,6 +2345,7 @@ H       Enable / Disable head fine adjust
 M       Gaze mode <-> ASSIST mode (mouse is yours; the tracker learns from it)
 X       Forget what the assist has learned
 N       Magnet to buttons/links ON <-> OFF (needs: pip install uiautomation)
+B       Scan through groups of close buttons ON <-> OFF
 P       Pause / Resume
 A       Enable / Disable actions
 D       Enable / Disable dwell click
@@ -2238,6 +2391,10 @@ try:
 
         data = tracker.process(frame)
 
+        if data is not None and data.get("dist"):
+            dist_ema = data["dist"] if dist_ema is None else 0.9 * dist_ema + 0.1 * data["dist"]
+            mapper.dist_now = dist_ema
+
         gesture_text = "NONE"
         blink_text = "OPEN"
         volume_text = "NEUTRAL"
@@ -2278,12 +2435,15 @@ try:
 
                 if ACTIONS_ENABLED:
                     own_click_until = now + 0.4
+                    magnet.hold_scan(now, SCAN_HOLD_AFTER_CLICK)
+                    learn_from_click(blink_t0 if blink_t0 is not None and now - blink_t0 <= 1.5 else now - 0.3, now)
                     pyautogui.click(button="left")
 
             elif blink_event == "RIGHT CLICK":
 
                 if ACTIONS_ENABLED:
                     own_click_until = now + 0.4
+                    magnet.hold_scan(now, SCAN_HOLD_AFTER_CLICK)
                     pyautogui.click(button="right")
 
             # =============================================
@@ -2318,6 +2478,12 @@ try:
 
             if started:
 
+                # El barrido espera: el parpadeo (o doble parpadeo) cae en el boton resaltado.
+                scanning_now = magnet.scanning and magnet.point is not None
+                if blink_t0 is None or now - blink_t0 > 1.2:
+                    blink_t0 = now
+                magnet.hold_scan(now, SCAN_HOLD_AFTER_BLINK)
+
                 # Los frames justo antes de congelar ya estan contaminados:
                 # el cursor vuelve a donde estaba un instante antes.
                 if ASSIST_MODE:
@@ -2327,6 +2493,10 @@ try:
                 elif calibrated and not paused:
 
                     target = freezer.rewind(now)
+
+                    if scanning_now:
+                        # con barrido, el cursor NO retrocede: se queda en el boton que ves resaltado
+                        target = magnet.point
 
                     if target is not None:
 
@@ -2397,6 +2567,8 @@ try:
                         print("Posture back to normal.")
 
                     posture_text = posture.text()
+                    if posture_text and mapper.comp.active:
+                        posture_text += "  [compensando]"
                 else:
                     posture_text = ""
             except Exception:
@@ -2582,12 +2754,20 @@ try:
 
                         freezer.remember(now, final[0], final[1])
 
+                        if CLICK_ANCHORS and calibrated:
+                            click_anchors.push(
+                                now, filtered, smoothed_features[4:8], dist_ema,
+                                magnet.rect(), magnet.group_n
+                            )
+
                         assist_text = assist.status() + magnet.hud()
 
                     if DWELL_ENABLED and ACTIONS_ENABLED and not ASSIST_MODE and now >= manual_until:
 
                         if dwell.update(final[0], final[1]):
                             own_click_until = now + 0.4
+                            magnet.hold_scan(now, SCAN_HOLD_AFTER_CLICK)
+                            learn_from_click(now, now)
                             pyautogui.click()
 
             # =============================================
@@ -2792,6 +2972,34 @@ try:
             1
         )
 
+        if CLICK_ANCHORS and calibrated:
+            cv2.putText(
+                frame,
+                f"Anclas por clic: {click_anchors.count} (descartados {click_anchors.rejected}) | " + mapper.comp.status(),
+                (20, 660),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.45,
+                (255, 200, 0),
+                1
+            )
+
+        if dist_ema is not None and calibrated:
+            rel = (
+                100.0 * (dist_ema - mapper.dist_ref) / mapper.dist_ref
+                if mapper.dist_ref else None
+            )
+            cv2.putText(
+                frame,
+                f"Distancia: {dist_ema:.3f}"
+                + (f" ({rel:+.0f}% vs ancla)" if rel is not None else " (pulsa R o V para fijar la referencia)")
+                + (f"  [escala x{mapper.scale_factor():.2f}]" if mapper.scale_factor() != 1.0 else ""),
+                (20, 635),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.5,
+                (0, 0, 255) if rel is not None and abs(rel) >= 6 else (255, 200, 0),
+                1
+            )
+
         if posture_text:
             cv2.putText(
                 frame,
@@ -2969,6 +3177,13 @@ try:
             print(
                 "Iman a objetivos: " + ("ON" if magnet.enabled else "OFF")
                 + ("" if magnet.available else "  (falta: py -m pip install uiautomation)")
+            )
+
+        elif key == ord("b"):
+
+            print(
+                "Barrido en grupos de botones: "
+                + ("ON" if magnet.toggle_scan() else "OFF")
             )
 
         elif key == ord("x"):
