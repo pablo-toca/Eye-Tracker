@@ -26,7 +26,28 @@ import sys
 import threading
 import time
 
-import customtkinter as ctk
+
+def _fatal(title, text):
+    """Muestra un error aunque no haya consola (pyw / doble clic) y lo guarda en panel_error.log."""
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "panel_error.log"), "a", encoding="utf-8") as f:
+            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}  {title}\n{text}\n\n")
+    except Exception:
+        pass
+    print(f"{title}\n{text}", file=sys.stderr)
+    try:
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(0, text[-1500:], title, 0x10)
+    except Exception:
+        pass
+
+
+try:
+    import customtkinter as ctk
+except ImportError:
+    _fatal("Eye Tracker: falta customtkinter",
+           "Instálalo con:\n\n    py -m pip install customtkinter\n\ny vuelve a abrir el panel.")
+    sys.exit(1)
 
 import panel_bridge as PB
 
@@ -1047,7 +1068,12 @@ def main():
     page = "home"
     if "--page" in sys.argv:
         page = sys.argv[sys.argv.index("--page") + 1]
-    App(demo, page).mainloop()
+    try:
+        App(demo, page).mainloop()
+    except Exception:
+        import traceback
+        _fatal("Eye Tracker: el panel no pudo abrirse", traceback.format_exc())
+        sys.exit(1)
 
 
 if __name__ == "__main__":
