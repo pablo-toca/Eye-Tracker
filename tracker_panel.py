@@ -145,7 +145,7 @@ class Hero:
 
     def __init__(self, canvas, bg):
         self.cv, self.bg = canvas, bg
-        self.W, self.H = int(canvas.cget("width")), int(canvas.cget("height"))
+        self.W, self.H = 600, 200          # valores iniciales; <Configure> pone el tamaño real
         canvas.bind("<Configure>", self._resize)
         self.col, self.col_t = C["muted"], C["muted"]
         self.closed, self.closed_t = 0.9, 0.9
