@@ -16,3 +16,8 @@ jarvis_data*.json
 secrets*
 *token*
 *password*
+# Estado del panel
+panel_settings.json
+panel_cmd.json
+panel_status.json
+*.tmp
