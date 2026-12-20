@@ -4,3 +4,4 @@ mediapipe
 pyautogui
 uiautomation
 pytest
+customtkinter
