@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 520" font-family="Segoe UI,Arial,sans-serif" xmlns:c2pa="http://c2pa.org/manifest">
+<rect width="1200" height="520" fill="#ffffff"/><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 520" font-family="Segoe UI,Arial,sans-serif">
+<rect width="1200" height="520" fill="#ffffff"/>
+<text x="600" y="38" text-anchor="middle" font-size="24" font-weight="700" fill="#111827">How the Eye Tracker works</text>
+<defs><marker id="a" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6 z" fill="#374151"/></marker></defs>
+<rect x="40" y="80" width="250" height="110" rx="12" fill="#dbeafe" stroke="#374151" stroke-width="1.5"/>
+<text x="165.0" y="114" text-anchor="middle" font-size="18" font-weight="700" fill="#111827">1. Webcam</text>
+<text x="165.0" y="142" text-anchor="middle" font-size="14" fill="#1f2937">1280×720 @ 30 fps</text>
+<rect x="330" y="80" width="250" height="110" rx="12" fill="#dbeafe" stroke="#374151" stroke-width="1.5"/>
+<text x="455.0" y="114" text-anchor="middle" font-size="18" font-weight="700" fill="#111827">2. MediaPipe</text>
+<text x="455.0" y="142" text-anchor="middle" font-size="14" fill="#1f2937">Face Landmarker:</text>
+<text x="455.0" y="162" text-anchor="middle" font-size="14" fill="#1f2937">478 landmarks + blendshapes</text>
+<rect x="620" y="80" width="250" height="110" rx="12" fill="#e0e7ff" stroke="#374151" stroke-width="1.5"/>
+<text x="745.0" y="114" text-anchor="middle" font-size="18" font-weight="700" fill="#111827">3. Features</text>
+<text x="745.0" y="142" text-anchor="middle" font-size="14" fill="#1f2937">gaze, head pose, nose</text>
+<text x="745.0" y="162" text-anchor="middle" font-size="14" fill="#1f2937">+ 40×20 eye crop</text>
+<rect x="910" y="80" width="250" height="110" rx="12" fill="#fde68a" stroke="#374151" stroke-width="1.5"/>
+<text x="1035.0" y="114" text-anchor="middle" font-size="18" font-weight="700" fill="#111827">4. Screen mapping</text>
+<text x="1035.0" y="142" text-anchor="middle" font-size="14" fill="#1f2937">geometric (quadratic ridge)</text>
+<text x="1035.0" y="162" text-anchor="middle" font-size="14" fill="#1f2937">+ eye appearance (PCA)</text>
+<rect x="910" y="260" width="250" height="110" rx="12" fill="#fde68a" stroke="#374151" stroke-width="1.5"/>
+<text x="1035.0" y="294" text-anchor="middle" font-size="18" font-weight="700" fill="#111827">5. Correction</text>
+<text x="1035.0" y="322" text-anchor="middle" font-size="14" fill="#1f2937">scale/offset (V key)</text>
+<text x="1035.0" y="342" text-anchor="middle" font-size="14" fill="#1f2937">+ posture compensation</text>
+<rect x="620" y="260" width="250" height="110" rx="12" fill="#d1fae5" stroke="#374151" stroke-width="1.5"/>
+<text x="745.0" y="294" text-anchor="middle" font-size="18" font-weight="700" fill="#111827">6. Filters</text>
+<text x="745.0" y="322" text-anchor="middle" font-size="14" fill="#1f2937">One Euro + fixation</text>
+<text x="745.0" y="342" text-anchor="middle" font-size="14" fill="#1f2937">(steady cursor)</text>
+<rect x="330" y="260" width="250" height="110" rx="12" fill="#d1fae5" stroke="#374151" stroke-width="1.5"/>
+<text x="455.0" y="294" text-anchor="middle" font-size="18" font-weight="700" fill="#111827">7. Magnet</text>
+<text x="455.0" y="322" text-anchor="middle" font-size="14" fill="#1f2937">UI Automation: snaps to</text>
+<text x="455.0" y="342" text-anchor="middle" font-size="14" fill="#1f2937">the nearest button</text>
+<rect x="40" y="260" width="250" height="110" rx="12" fill="#fecaca" stroke="#374151" stroke-width="1.5"/>
+<text x="165.0" y="294" text-anchor="middle" font-size="18" font-weight="700" fill="#111827">8. Output</text>
+<text x="165.0" y="322" text-anchor="middle" font-size="14" fill="#1f2937">cursor, clicks (blink/dwell),</text>
+<text x="165.0" y="342" text-anchor="middle" font-size="14" fill="#1f2937">volume (head tilt)</text>
+<line x1="292" y1="135" x2="328" y2="135" stroke="#374151" stroke-width="2" marker-end="url(#a)"/>
+<line x1="582" y1="135" x2="618" y2="135" stroke="#374151" stroke-width="2" marker-end="url(#a)"/>
+<line x1="872" y1="135" x2="908" y2="135" stroke="#374151" stroke-width="2" marker-end="url(#a)"/>
+<path d="M1035 190 L1035 260" stroke="#374151" stroke-width="2" fill="none" marker-end="url(#a)"/>
+<line x1="908" y1="315" x2="872" y2="315" stroke="#374151" stroke-width="2" marker-end="url(#a)"/>
+<line x1="618" y1="315" x2="582" y2="315" stroke="#374151" stroke-width="2" marker-end="url(#a)"/>
+<line x1="328" y1="315" x2="292" y2="315" stroke="#374151" stroke-width="2" marker-end="url(#a)"/>
+<rect x="40" y="405" width="1120" height="85" rx="12" fill="#f3f4f6" stroke="#9ca3af" stroke-dasharray="6 4"/>
+<text x="60" y="433" font-size="16" font-weight="700" fill="#111827">Calibration (keys)</text>
+<text x="60" y="458" font-size="14" fill="#1f2937">C: full calibration (55 s)   ·   R: recenter (2 s)   ·   V: quick re-anchor, 5 points (10 s)   ·   T: accuracy test, 9 points</text>
+<text x="60" y="478" font-size="14" fill="#1f2937">Everything is processed in memory: no images are saved or sent.</text>
+</svg>
+<text x="600" y="38" text-anchor="middle" font-size="24" font-weight="700" fill="#111827">How the Eye Tracker works</text>
+<defs><marker id="a" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6 z" fill="#374151"/></marker></defs>
+<rect x="40" y="80" width="250" height="110" rx="12" fill="#dbeafe" stroke="#374151" stroke-width="1.5"/>
+<text x="165.0" y="114" text-anchor="middle" font-size="18" font-weight="700" fill="#111827">1. Webcam</text>
+<text x="165.0" y="142" text-anchor="middle" font-size="14" fill="#1f2937">1280×720 @ 30 fps</text>
+<rect x="330" y="80" width="250" height="110" rx="12" fill="#dbeafe" stroke="#374151" stroke-width="1.5"/>
+<text x="455.0" y="114" text-anchor="middle" font-size="18" font-weight="700" fill="#111827">2. MediaPipe</text>
+<text x="455.0" y="142" text-anchor="middle" font-size="14" fill="#1f2937">Face Landmarker:</text>
+<text x="455.0" y="162" text-anchor="middle" font-size="14" fill="#1f2937">478 landmarks + blendshapes</text>
+<rect x="620" y="80" width="250" height="110" rx="12" fill="#e0e7ff" stroke="#374151" stroke-width="1.5"/>
+<text x="745.0" y="114" text-anchor="middle" font-size="18" font-weight="700" fill="#111827">3. Features</text>
+<text x="745.0" y="142" text-anchor="middle" font-size="14" fill="#1f2937">gaze, head pose, nose</text>
+<text x="745.0" y="162" text-anchor="middle" font-size="14" fill="#1f2937">+ 40×20 eye crop</text>
+<rect x="910" y="80" width="250" height="110" rx="12" fill="#fde68a" stroke="#374151" stroke-width="1.5"/>
+<text x="1035.0" y="114" text-anchor="middle" font-size="18" font-weight="700" fill="#111827">4. Screen mapping</text>
+<text x="1035.0" y="142" text-anchor="middle" font-size="14" fill="#1f2937">geometric (quadratic ridge)</text>
+<text x="1035.0" y="162" text-anchor="middle" font-size="14" fill="#1f2937">+ eye appearance (PCA)</text>
+<rect x="910" y="260" width="250" height="110" rx="12" fill="#fde68a" stroke="#374151" stroke-width="1.5"/>
+<text x="1035.0" y="294" text-anchor="middle" font-size="18" font-weight="700" fill="#111827">5. Correction</text>
+<text x="1035.0" y="322" text-anchor="middle" font-size="14" fill="#1f2937">scale/offset (V key)</text>
+<text x="1035.0" y="342" text-anchor="middle" font-size="14" fill="#1f2937">+ posture compensation</text>
+<rect x="620" y="260" width="250" height="110" rx="12" fill="#d1fae5" stroke="#374151" stroke-width="1.5"/>
+<text x="745.0" y="294" text-anchor="middle" font-size="18" font-weight="700" fill="#111827">6. Filters</text>
+<text x="745.0" y="322" text-anchor="middle" font-size="14" fill="#1f2937">One Euro + fixation</text>
+<text x="745.0" y="342" text-anchor="middle" font-size="14" fill="#1f2937">(steady cursor)</text>
+<rect x="330" y="260" width="250" height="110" rx="12" fill="#d1fae5" stroke="#374151" stroke-width="1.5"/>
+<text x="455.0" y="294" text-anchor="middle" font-size="18" font-weight="700" fill="#111827">7. Magnet</text>
+<text x="455.0" y="322" text-anchor="middle" font-size="14" fill="#1f2937">UI Automation: snaps to</text>
+<text x="455.0" y="342" text-anchor="middle" font-size="14" fill="#1f2937">the nearest button</text>
+<rect x="40" y="260" width="250" height="110" rx="12" fill="#fecaca" stroke="#374151" stroke-width="1.5"/>
+<text x="165.0" y="294" text-anchor="middle" font-size="18" font-weight="700" fill="#111827">8. Output</text>
+<text x="165.0" y="322" text-anchor="middle" font-size="14" fill="#1f2937">cursor, clicks (blink/dwell),</text>
+<text x="165.0" y="342" text-anchor="middle" font-size="14" fill="#1f2937">volume (head tilt)</text>
+<line x1="292" y1="135" x2="328" y2="135" stroke="#374151" stroke-width="2" marker-end="url(#a)"/>
+<line x1="582" y1="135" x2="618" y2="135" stroke="#374151" stroke-width="2" marker-end="url(#a)"/>
+<line x1="872" y1="135" x2="908" y2="135" stroke="#374151" stroke-width="2" marker-end="url(#a)"/>
+<path d="M1035 190 L1035 260" stroke="#374151" stroke-width="2" fill="none" marker-end="url(#a)"/>
+<line x1="908" y1="315" x2="872" y2="315" stroke="#374151" stroke-width="2" marker-end="url(#a)"/>
+<line x1="618" y1="315" x2="582" y2="315" stroke="#374151" stroke-width="2" marker-end="url(#a)"/>
+<line x1="328" y1="315" x2="292" y2="315" stroke="#374151" stroke-width="2" marker-end="url(#a)"/>
+<rect x="40" y="405" width="1120" height="85" rx="12" fill="#f3f4f6" stroke="#9ca3af" stroke-dasharray="6 4"/>
+<text x="60" y="433" font-size="16" font-weight="700" fill="#111827">Calibration (keys)</text>
+<text x="60" y="458" font-size="14" fill="#1f2937">C: full calibration (55 s)   ·   R: recenter (2 s)   ·   V: quick re-anchor, 5 points (10 s)   ·   T: accuracy test, 9 points</text>
+<text x="60" y="478" font-size="14" fill="#1f2937">Everything is processed in memory: no images are saved or sent.</text>
+<metadata><c2pa:manifest>AAAWgmp1bWIAAAAeanVtZGMycGEAEQAQgAAAqgA4m3EDYzJwYQAAABZcanVtYgAAAEdqdW1kYzJtYQARABCAAACqADibcQN1cm46YzJwYTpmM2Y2ZjYyMy1jZjM2LTRhNzYtOTUwZC04YzlkYzIwOGU2MzcAAAADl2p1bWIAAAApanVtZGMyYXMAEQAQgAAAqgA4m3EDYzJwYS5hc3NlcnRpb25zAAAAALxqdW1iAAAARGp1bWRjYm9yABEAEIAAAKoAOJtxE2MycGEuaW5ncmVkaWVudC52MwAAAAAYYzJzaGXGqTvcj4uyblutO+A9dgYAAABwY2JvcqNpZGM6Zm9ybWF0bWltYWdlL3N2Zyt4bWxqaW5zdGFuY2VJRHgseG1wOmlpZDo3MDNiMzU0NC1hMTE5LTQ4MzQtOTM3My1iNWFlY2I5ZThjNTJscmVsYXRpb25zaGlwaHBhcmVudE9mAAAB4mp1bWIAAABBanVtZGNib3IAEQAQgAAAqgA4m3ETYzJwYS5hY3Rpb25zLnYyAAAAABhjMnNoyVMdNR4D87b+ktxDchN0sQAAAZljYm9yomdhY3Rpb25zgqJmYWN0aW9ua2MycGEub3BlbmVkanBhcmFtZXRlcnOha2luZ3JlZGllbnRzgaJjdXJseC1zZWxmI2p1bWJmPWMycGEuYXNzZXJ0aW9ucy9jMnBhLmluZ3JlZGllbnQudjNkaGFzaFgghmRbSfAtSS4FCKdbOMPNNNeUqhxpXo/idNDLG40RC+akZmFjdGlvbngdY29tLmFudGhyb3BpYy5jbGF1ZGUucHJvdmlkZWRqcGFyYW1ldGVyc6F4H2NvbS5hbnRocm9waWMub3JpZ2luLWNvbmZpZGVuY2VndW5rbm93bmtkZXNjcmlwdGlvbnhmQ2xhdWRlIHByb3ZpZGVkIHRoaXMgZmlsZSBhdCB0aGUgcmVxdWVzdCBvZiBhIHVzZXIgYW5kIG1heSBoYXZlIGNyZWF0ZWQgb3IgbW9kaWZpZWQgdGhlIGZpbGUgY29udGVudHMubXNvZnR3YXJlQWdlbnShZG5hbWVmQ2xhdWRlcmFsbEFjdGlvbnNJbmNsdWRlZPUAAADIanVtYgAAAEBqdW1kY2JvcgARABCAAACqADibcRNjMnBhLmhhc2guZGF0YQAAAAAYYzJzaKOa0Zs6C6mDwD0itIj2m7kAAACAY2JvcqVjYWxnZnNoYTI1NmNwYWRMAAAAAAAAAAAAAAAAZGhhc2hYIL6MD4aPq/yRbt0upa7GoQ49lnWHUfJW5x+FMvmHlfOpZG5hbWVuanVtYmYgbWFuaWZlc3RqZXhjbHVzaW9uc4GiZXN0YXJ0GROWZmxlbmd0aBkeBAAAAj5qdW1iAAAAJ2p1bWRjMmNsABEAEIAAAKoAOJtxA2MycGEuY2xhaW0udjIAAAACD2Nib3KlY2FsZ2ZzaGEyNTZpc2lnbmF0dXJleE1zZWxmI2p1bWJmPS9jMnBhL3VybjpjMnBhOmYzZjZmNjIzLWNmMzYtNGE3Ni05NTBkLThjOWRjMjA4ZTYzNy9jMnBhLnNpZ25hdHVyZWppbnN0YW5jZUlEeCx4bXA6aWlkOjdjNGVkOWFiLTVhMDItNGQ3OS1iYTVlLTU2ZDJkMWI3OThhYnJjcmVhdGVkX2Fzc2VydGlvbnODomN1cmx4LXNlbGYjanVtYmY9YzJwYS5hc3NlcnRpb25zL2MycGEuaW5ncmVkaWVudC52M2RoYXNoWCCGZFtJ8C1JLgUIp1s4w80015SqHGlej+J00MsbjREL5qJjdXJseCpzZWxmI2p1bWJmPWMycGEuYXNzZXJ0aW9ucy9jMnBhLmFjdGlvbnMudjJkaGFzaFggqF5hGZBuUTBIJQn0T77qIOD8pgwpXI8vnWImXv3r4o+iY3VybHgpc2VsZiNqdW1iZj1jMnBhLmFzc2VydGlvbnMvYzJwYS5oYXNoLmRhdGFkaGFzaFggg6xHtFlham7yMU9jkjPS36kwq5yYqcOKL3wK1QAvi910Y2xhaW1fZ2VuZXJhdG9yX2luZm+jZG5hbWVvQW50aHJvcGljIEZpbGVzZ3ZlcnNpb25lMS4wLjBrc3BlY1ZlcnNpb25lMi40LjAAABA4anVtYgAAAChqdW1kYzJjcwARABCAAACqADibcQNjMnBhLnNpZ25hdHVyZQAAABAIY2JvctKEWQISogEmGCFZAgowggIGMIIBjaADAgECAhRA5aAK7sI50L64g/oGQgU9Z1UTADAKBggqhkjOPQQDAzBJMRcwFQYDVQQKEw5BbnRocm9waWMsIFBCQzEuMCwGA1UEAxMlQW50aHJvcGljIENvbnRlbnQgQ3JlZGVudGlhbHMgUm9vdCBDQTAeFw0yNjA4MDcxODQzNTZaFw0yODA4MDYxOTQzNTZaMEQxFzAVBgNVBAoTDkFudGhyb3BpYywgUEJDMSkwJwYDVQQDEyBBbnRocm9waWMgQ2xhdWRlIENvbnRlbnQgU2lnbmluZzBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABJh6CmvLUBgFFNU0vUKlOVtE6djd17L5SuwX0LemFisBM3dkd/3cyjxFA3Qo5S46fX0/ihY0VZ7mfb9KF703t5OjWDBWMA4GA1UdDwEB/wQEAwIHgDAVBgNVHSUEDjAMBgorBgEEAYPoXgIBMAwGA1UdEwEB/wQCMAAwHwYDVR0jBBgwFoAUzlHiBIFOZFsj+OPEz5o+nMHXXMIwCgYIKoZIzj0EAwMDZwAwZAIwMXMdFJ4BetLLVY7ORuE9noqbbAZOZn/aArXyTwFAZfKrPzxF2vPoJNf1+UCdg1XGAjBwX1zd9WGqYkqmL5SFqw1QySjr1zJfpJM9+1rdDwSPLMOPOjKuiXjoU/pUUeG9RwmhY3BhZFkNngAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPZYQFQ0wQcMw06zW2maWsiiw6BrRXcxaAXxi0BOevc5eIO8bSdmULgAh3UMrHDkuEPdOGZyj9pW/wLZCgIqt2Tjtr0=</c2pa:manifest></metadata></svg>
