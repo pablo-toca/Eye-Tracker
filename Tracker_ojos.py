@@ -14,6 +14,7 @@ import appearance_logic as AP
 import posture_logic as PL
 import magnet_logic
 import overlay_win
+import panel_bridge as PB
 
 # ============================================================
 # CONFIGURATION
@@ -26,7 +27,29 @@ CALIB_PATH = os.path.join(BASE_DIR, "calibration.json")
 
 SCREEN_W, SCREEN_H = pyautogui.size()
 
+# --screen 1920x1080: fuerza la resolucion (lo pasa el panel; sin la opcion se detecta sola)
+if "--screen" in sys.argv:
+    try:
+        _w, _h = (int(v) for v in sys.argv[sys.argv.index("--screen") + 1].lower().replace("×", "x").split("x"))
+        if 320 <= _w <= 16384 and 320 <= _h <= 16384:
+            SCREEN_W, SCREEN_H = _w, _h
+    except (ValueError, IndexError):
+        print("--screen needs WIDTHxHEIGHT, e.g. --screen 1920x1080; using the detected resolution")
+
 CAMERA_ID = 0
+if "--camera" in sys.argv:
+    try:
+        CAMERA_ID = int(sys.argv[sys.argv.index("--camera") + 1])
+    except (ValueError, IndexError):
+        pass
+
+# --panel: lo lanza tracker_panel.py (ajustes en caliente, ordenes y estado por archivos JSON)
+PANEL = "--panel" in sys.argv
+if PANEL:
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
 CAMERA_W = 1280
 CAMERA_H = 720
 CAMERA_FPS = 30
@@ -1548,6 +1571,13 @@ def accuracy_test(cap, tracker, mapper, window):
             f"Temblor medio: {np.mean([r[3] for r in valid]):.0f} px"
         )
 
+        accuracy_test.summary = {
+            "error_px": float(np.mean([np.linalg.norm(r[2]) for r in valid])),
+            "jitter_px": float(np.mean([r[3] for r in valid])),
+            "points": len(valid),
+            "t": time.time()
+        }
+
     if valid and assisted_errors:
 
         if assist.trust > 0:
@@ -1609,6 +1639,14 @@ def accuracy_test(cap, tracker, mapper, window):
         )
 
         accuracy_test.suggestion = suggestion
+
+        _sm = getattr(accuracy_test, "summary", None)
+        if _sm is not None:
+            _sm.update(
+                scale_x=float(slope_x), scale_y=float(slope_y),
+                shift_x=float(shift_x), shift_y=float(shift_y),
+                gain=[float(suggestion[0]), float(suggestion[1])]
+            )
 
         print(
             f"Ganancia sugerida: GAIN_X = {suggestion[0]:.2f}, "
@@ -2324,13 +2362,158 @@ print(
     f"{cap.get(cv2.CAP_PROP_FPS):.0f} fps"
 )
 
+# ============================================================
+# PANEL (tracker_panel.py): ajustes en caliente, ordenes y estado
+# ============================================================
+
+bridge = None
+panel_gaze = None        # mirada filtrada (0-1) para los ojos animados del panel
+panel_fps = 0.0
+panel_prev_t = None
+panel_busy = ""          # "calibrate", "test"... mientras una ventana a pantalla completa bloquea el bucle
+panel_queue = []
+
+PANEL_KEYS = {
+    "calibrate": ord("c"), "recenter": ord("r"), "quick": ord("v"), "test": ord("t"),
+    "gain": ord("g"), "pause": ord("p"), "quit": ord("q"),
+}
+
+
+def panel_values():
+    """Valores efectivos de ahora mismo (claves de panel_bridge.SPEC / SWITCHES)."""
+    return {
+        "openness_closed": OPENNESS_CLOSED, "openness_open": OPENNESS_OPEN,
+        "double_blink_window": DOUBLE_BLINK_WINDOW, "long_blink_time": LONG_BLINK_TIME,
+        "scan_home_s": magnet.scan_home_s, "scan_step_s": magnet.scan_step_s,
+        "magnet_radius": magnet.radius, "magnet_settle": magnet.settle,
+        "fix_radius": FIX_RADIUS_FRAC, "smooth": ONE_EURO_MIN_CUTOFF, "gain": GAIN_X,
+        "magnet": bool(magnet.enabled), "scan": bool(magnet.scan_on), "fixation": FIXATION_ENABLED,
+        "head_fine": HEAD_FINE_ENABLED, "click_anchors": CLICK_ANCHORS, "actions": ACTIONS_ENABLED,
+        "dwell": DWELL_ENABLED,
+    }
+
+
+def panel_apply(vals):
+    """Aplica ajustes del panel sin reiniciar nada (ya vienen validados por panel_bridge)."""
+    global OPENNESS_CLOSED, OPENNESS_OPEN, DOUBLE_BLINK_WINDOW, LONG_BLINK_TIME
+    global SCAN_HOME_S, SCAN_STEP_S, MAGNET_RADIUS_PX, MAGNET_SETTLE_S
+    global FIX_RADIUS_FRAC, ONE_EURO_MIN_CUTOFF, GAIN_X, GAIN_Y
+    global FIXATION_ENABLED, HEAD_FINE_ENABLED, CLICK_ANCHORS, ACTIONS_ENABLED, DWELL_ENABLED
+
+    for k, v in vals.items():
+
+        if k == "openness_closed":
+            OPENNESS_CLOSED = blink_detector.closing_threshold = v
+        elif k == "openness_open":
+            OPENNESS_OPEN = blink_detector.opening_threshold = v
+        elif k == "double_blink_window":
+            DOUBLE_BLINK_WINDOW = v
+        elif k == "long_blink_time":
+            LONG_BLINK_TIME = v
+        elif k == "scan_home_s":
+            SCAN_HOME_S = magnet.scan_home_s = v
+        elif k == "scan_step_s":
+            SCAN_STEP_S = magnet.scan_step_s = v
+        elif k == "magnet_radius":
+            MAGNET_RADIUS_PX = magnet.radius = v
+        elif k == "magnet_settle":
+            MAGNET_SETTLE_S = magnet.settle = v
+        elif k == "fix_radius":
+            FIX_RADIUS_FRAC = v
+        elif k == "smooth":
+            ONE_EURO_MIN_CUTOFF = cursor_filter.filter.min_cutoff = v
+        elif k == "gain":
+            GAIN_X = GAIN_Y = v
+        elif k == "magnet":
+            if bool(v) != magnet.enabled:
+                magnet.toggle()
+                if highlight is not None and not magnet.enabled:
+                    highlight.hide()
+        elif k == "scan":
+            if bool(v) != magnet.scan_on:
+                magnet.toggle_scan()
+        elif k == "fixation":
+            if bool(v) != FIXATION_ENABLED:
+                FIXATION_ENABLED = bool(v)
+                fixation.reset()
+                cursor_filter.reset()
+        elif k == "head_fine":
+            if bool(v) != HEAD_FINE_ENABLED:
+                HEAD_FINE_ENABLED = bool(v)
+                fixation.reset()
+        elif k == "click_anchors":
+            CLICK_ANCHORS = bool(v)
+        elif k == "actions":
+            if bool(v) != ACTIONS_ENABLED:
+                ACTIONS_ENABLED = bool(v)
+                volume_controller.reset()
+        elif k == "dwell":
+            if bool(v) != DWELL_ENABLED:
+                DWELL_ENABLED = bool(v)
+                dwell.reset()
+
+
+def panel_status(face):
+    ref = mapper.dist_ref
+    dist_pct = None
+    if ref and dist_ema:
+        dist_pct = 100.0 * (dist_ema - ref) / ref
+
+    if panel_busy:
+        state = "busy"
+    elif not calibrated:
+        state = "nocal"
+    elif paused:
+        state = "paused"
+    else:
+        state = "running"
+
+    return {
+        "state": state, "busy": panel_busy, "calibrated": bool(calibrated), "paused": bool(paused),
+        "face": bool(face), "fps": round(panel_fps, 1), "gaze": panel_gaze,
+        "blink": blink_text, "lock": lock_text, "gesture": gesture_text,
+        "magnet_hud": magnet.hud().strip(), "scanning": bool(magnet.scanning),
+        "posture": posture.state, "posture_px": round(float(posture.px), 0),
+        "dist_pct": None if dist_pct is None else round(dist_pct, 1),
+        "comp": bool(mapper.comp.active), "dscale": bool(mapper.dscale.active),
+        "anchors": int(click_anchors.count),
+        "test": getattr(accuracy_test, "summary", None),
+        "screen": [SCREEN_W, SCREEN_H],
+        "values": panel_values(), "baseline": panel_baseline,
+    }
+
+
+def panel_mark(what):
+    """Avisa al panel de que empieza/acaba una ventana a pantalla completa (calibrar, test...)."""
+    global panel_busy
+    panel_busy = what
+    if bridge is not None:
+        bridge.publish(panel_status(False), force=True)
+
+
+def panel_key(key):
+    """Recoge ordenes y ajustes del panel; una orden se convierte en la tecla equivalente."""
+    cmds, vals = bridge.poll()
+    if vals:
+        panel_apply(vals)
+    panel_queue.extend(cmds)
+    if key == 255 and panel_queue:     # waitKey devuelve 255 (-1 & 0xFF) si no hay tecla
+        return PANEL_KEYS[panel_queue.pop(0)]
+    return key
+
+
+panel_baseline = panel_values()
+if PANEL:
+    bridge = PB.TrackerSide(BASE_DIR)
+    panel_apply(bridge.initial_values())
+
 window = "Face Controller"
 
 cv2.namedWindow(window, cv2.WINDOW_NORMAL)
 cv2.resizeWindow(window, PREVIEW_W, PREVIEW_H)
 cv2.moveWindow(window, 100, 80)
 
-print("""
+print("Panel connected (the keys of this window still work too)." if PANEL else """
 ========================================
              FACE CONTROLLER
 ========================================
@@ -2388,6 +2571,10 @@ try:
         frame = cv2.flip(frame, 1)
 
         now = time.time()
+
+        if panel_prev_t is not None and now > panel_prev_t:
+            panel_fps = 0.9 * panel_fps + 0.1 / (now - panel_prev_t)
+        panel_prev_t = now
 
         data = tracker.process(frame)
 
@@ -2713,6 +2900,7 @@ try:
                     y = float(np.clip(target_pos[1], 3, SCREEN_H - 3))
 
                     filtered = cursor_filter.update(x, y, now)
+                    panel_gaze = (float(filtered[0]) / SCREEN_W, float(filtered[1]) / SCREEN_H)
 
                     final = filtered
 
@@ -2790,6 +2978,7 @@ try:
         else:
 
             blink_text = "NO FACE"
+            panel_gaze = None
 
             # Sin cara (p. ej. ojos cerrados): el cursor NO se reinicia,
             # se queda donde esta y espera al volver la cara.
@@ -3021,6 +3210,9 @@ try:
             2
         )
 
+        if bridge is not None:
+            bridge.publish(panel_status(data is not None))
+
         cv2.imshow(window, frame)
 
         # =============================================
@@ -3029,6 +3221,9 @@ try:
 
         key = cv2.waitKey(1) & 0xFF
 
+        if bridge is not None:
+            key = panel_key(key)
+
         if key in [ord("q"), 27]:
             break
 
@@ -3036,7 +3231,9 @@ try:
 
             paused = True
 
+            panel_mark("calibrate")
             success = calibrate(cap, tracker, mapper, window)
+            panel_mark("")
 
             calibrated = success
             paused = False
@@ -3059,7 +3256,9 @@ try:
 
                 paused = True
 
+                panel_mark("recenter")
                 recenter(cap, tracker, mapper, window)
+                panel_mark("")
 
                 paused = False
 
@@ -3080,7 +3279,9 @@ try:
 
                 paused = True
 
+                panel_mark("quick")
                 quick_fit(cap, tracker, mapper, window)
+                panel_mark("")
 
                 paused = False
 
@@ -3101,7 +3302,9 @@ try:
 
                 paused = True
 
+                panel_mark("test")
                 accuracy_test(cap, tracker, mapper, window)
+                panel_mark("")
 
                 paused = False
 
@@ -3232,5 +3435,8 @@ finally:
 
     assist.save(ASSIST_PATH)
     cap.release()
+
+    if bridge is not None:
+        bridge.close()
     landmarker.close()
     cv2.destroyAllWindows()

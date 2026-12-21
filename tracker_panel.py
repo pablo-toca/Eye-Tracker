@@ -50,6 +50,7 @@ except ImportError:
     sys.exit(1)
 
 import panel_bridge as PB
+import panel_i18n as I18N
 
 APP_NAME = "Eye Tracker"
 VERSION = "1.0"
@@ -63,9 +64,50 @@ C = dict(bg="#0a0b10", side="#0d0f15", card="#12141c", inset="#0e1016", tile="#1
          on_accent="#0b0816", on_accent_sub="#2b2260")
 FONT = "Segoe UI"
 
+LANG = I18N.DEFAULT
+
+
+def t(key, **kw):
+    """Texto de la interfaz en el idioma actual (panel_i18n.py)."""
+    return I18N.tr(LANG, key, **kw)
+
+
+SCREEN_PRESETS = ["1366x768", "1440x900", "1536x864", "1600x900", "1920x1080", "1920x1200", "2560x1440",
+                  "2560x1600", "2880x1800", "3840x2160"]
+
 
 def font(size, weight="normal"):
     return (FONT, size, weight)
+
+
+def cfont(px, k, weight="normal"):
+    """Fuente para lienzos (tk.Canvas no se escala solo): tamaño en pixeles = px logicos x escala."""
+    return (FONT, -int(round(px * k)), weight)
+
+
+def scale_of(widget):
+    """Factor de escala de la interfaz (1.0 a 100 %, 2.0 a 200 %...)."""
+    try:
+        return float(ctk.ScalingTracker.get_widget_scaling(widget))
+    except Exception:
+        try:
+            return max(1.0, widget.winfo_fpixels("1i") / 96.0)
+        except Exception:
+            return 1.0
+
+
+def make_icon(path):
+    """Icono de la ventana: el iris del panel. Solo si hay Pillow; si no, se queda el de por defecto."""
+    from PIL import Image, ImageDraw
+    n = 256
+    im = Image.new("RGBA", (n, n), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle((6, 6, n - 6, n - 6), 58, fill=(18, 20, 28, 255))
+    d.ellipse((36, 36, n - 36, n - 36), outline=(139, 123, 255, 255), width=14)
+    d.ellipse((68, 68, n - 68, n - 68), fill=(62, 54, 134, 255))
+    d.ellipse((100, 100, n - 100, n - 100), fill=(6, 6, 10, 255))
+    d.ellipse((108, 106, 128, 126), fill=(255, 255, 255, 255))
+    im.save(path, format="ICO", sizes=[(256, 256), (64, 64), (32, 32), (16, 16)])
 
 
 def mix(a, b, t):
@@ -81,22 +123,19 @@ FALLBACK = dict(openness_closed=0.55, openness_open=0.75, double_blink_window=0.
                 smooth=1.0, gain=1.0, magnet=True, scan=True, fixation=True, head_fine=True, click_anchors=True,
                 actions=True, dwell=False)
 
-# estado -> (titulo, color, parpado cerrado 0-1, pupila 0-1)
+# estado -> (clave del titulo, color, parpado cerrado 0-1, pupila 0-1)
 STATES = {
-    "off":      ("Apagado", C["muted"], 0.92, 0.6),
-    "starting": ("Iniciando…", C["accent_hi"], 0.35, 0.7),
-    "nocal":    ("Sin calibrar", C["amber"], 0.0, 1.0),
-    "running":  ("Siguiendo tu mirada", C["accent"], 0.0, 0.8),
-    "paused":   ("En pausa", C["amber"], 0.62, 0.6),
-    "busy":     ("Calibrando", C["green"], 0.0, 0.9),
-    "noface":   ("No te veo", C["muted"], 0.15, 0.7),
-    "stalled":  ("Sin respuesta", C["amber"], 0.3, 0.7),
-    "error":    ("Se ha cerrado", C["red"], 0.0, 1.0),
+    "off":      ("st.off", C["muted"], 0.0, 0.45),
+    "starting": ("st.starting", C["accent_hi"], 0.35, 0.7),
+    "nocal":    ("st.nocal", C["amber"], 0.0, 1.0),
+    "running":  ("st.running", C["accent"], 0.0, 0.8),
+    "paused":   ("st.paused", C["amber"], 0.42, 0.6),
+    "busy":     ("st.busy", C["green"], 0.0, 0.9),
+    "noface":   ("st.noface", C["muted"], 0.15, 0.7),
+    "stalled":  ("st.stalled", C["amber"], 0.3, 0.7),
+    "error":    ("st.error", C["red"], 0.0, 1.0),
 }
-BUSY_TITLES = {"calibrate": "Calibrando", "recenter": "Recentrando", "quick": "Reanclando", "test": "Test de precisión"}
-GROUPS = [("blink", "Parpadeo y clics", "Cuándo cuenta un parpadeo como clic."),
-          ("scan", "Imán y barrido", "Cómo se pega el cursor a los botones y cómo recorre los grupos."),
-          ("cursor", "Cursor", "Suavidad, firmeza y alcance del cursor.")]
+GROUPS = ["blink", "scan", "cursor"]
 
 
 # =====================================================================================================
@@ -107,26 +146,26 @@ FIBERS = [(a * math.tau / 44 + _RNG.uniform(-0.03, 0.03), _RNG.uniform(0.36, 0.5
           for a in range(44)]
 
 
-def draw_iris(cv, cx, cy, R, col, bg, look=(0.0, 0.0), closed=0.0, pupil=0.8, spin=0.0, detail=True):
+def draw_iris(cv, cx, cy, R, col, bg, look=(0.0, 0.0), closed=0.0, pupil=0.8, spin=0.0, detail=True, k=1.0):
     """Iris con anillo de mira: dial de marcas, fibras radiales, pupila que sigue la mirada y parpado."""
     ring = mix(bg, col, 0.45)
-    cv.create_oval(cx - R, cy - R, cx + R, cy + R, outline=ring, width=2)
+    cv.create_oval(cx - R, cy - R, cx + R, cy + R, outline=ring, width=max(1, round(2 * k)))
     if detail:
         for i in range(60):                                        # dial de marcas (gira al calibrar / iniciar)
             a = i * math.tau / 60 + spin
             major = i % 5 == 0
             r1, r2 = R * (1.08 if major else 1.1), R * 1.18
             cv.create_line(cx + r1 * math.cos(a), cy + r1 * math.sin(a), cx + r2 * math.cos(a), cy + r2 * math.sin(a),
-                           fill=mix(bg, col, 0.7 if major else 0.28), width=2 if major else 1)
+                           fill=mix(bg, col, 0.7 if major else 0.28), width=max(1, round((2 if major else 1) * k)))
     r = R * 0.84
-    cv.create_oval(cx - r, cy - r, cx + r, cy + r, fill=mix(bg, col, 0.2), outline=mix(bg, col, 0.55), width=1)
+    cv.create_oval(cx - r, cy - r, cx + r, cy + r, fill=mix(bg, col, 0.2), outline=mix(bg, col, 0.55), width=max(1, round(k)))
     if detail:
         for a, r1, r2 in FIBERS:
             cv.create_line(cx + R * r1 * math.cos(a), cy + R * r1 * math.sin(a),
                            cx + R * r2 * math.cos(a), cy + R * r2 * math.sin(a), fill=mix(bg, col, 0.42))
     px, py = cx + look[0] * R * 0.2, cy + look[1] * R * 0.2
     pr = R * (0.2 + 0.2 * pupil)
-    cv.create_oval(px - pr, py - pr, px + pr, py + pr, fill="#06060a", outline=mix(bg, col, 0.8), width=1)
+    cv.create_oval(px - pr, py - pr, px + pr, py + pr, fill="#06060a", outline=mix(bg, col, 0.8), width=max(1, round(k)))
     g = pr * 0.36
     cv.create_oval(px - pr * 0.45 - g, py - pr * 0.45 - g, px - pr * 0.45 + g, py - pr * 0.45 + g, fill="#ffffff", outline="")
     if closed > 0.02:                                               # parpado: dos tapas y una linea
@@ -135,7 +174,7 @@ def draw_iris(cv, cx, cy, R, col, bg, look=(0.0, 0.0), closed=0.0, pupil=0.8, sp
         cv.create_rectangle(cx - R * 1.3, cy - R * 1.3, cx + R * 1.3, top, fill=bg, outline="")
         cv.create_rectangle(cx - R * 1.3, bot, cx + R * 1.3, cy + R * 1.3, fill=bg, outline="")
         if top >= bot - 1:
-            cv.create_line(cx - R * 0.95, cy, cx + R * 0.95, cy, fill=col, width=3, capstyle="round")
+            cv.create_line(cx - R * 0.95, cy, cx + R * 0.95, cy, fill=col, width=max(2, round(3 * k)), capstyle="round")
 
 
 class Hero:
@@ -143,9 +182,9 @@ class Hero:
 
     TRAIL = 44
 
-    def __init__(self, canvas, bg):
-        self.cv, self.bg = canvas, bg
-        self.W, self.H = 600, 200          # valores iniciales; <Configure> pone el tamaño real
+    def __init__(self, canvas, bg, k=1.0):
+        self.cv, self.bg, self.k = canvas, bg, k
+        self.W, self.H = int(600 * k), int(220 * k)          # iniciales; <Configure> pone el tamaño real
         canvas.bind("<Configure>", self._resize)
         self.col, self.col_t = C["muted"], C["muted"]
         self.closed, self.closed_t = 0.9, 0.9
@@ -189,35 +228,36 @@ class Hero:
 
         cv, W, H, bg = self.cv, self.W, self.H, self.bg
         cv.delete("all")
-        R = min(H * 0.30, W * 0.16)
+        k = self.k
+        R = min(H * 0.36, W * 0.16)
         cx, cy = W * 0.23, H * 0.5
         look = ((self.gaze[0] - 0.5) * 2, (self.gaze[1] - 0.5) * 2) if self.gaze else (0.0, 0.0)
-        draw_iris(cv, cx, cy, R, self.col, bg, look, self.closed, self.pupil, self.spin)
+        draw_iris(cv, cx, cy, R, self.col, bg, look, self.closed, self.pupil, self.spin, k=k)
 
         # mapa de pantalla (16:10) con rejilla y estela
-        mw = min(W * 0.58, (H - 34) * 1.6)
+        mw = min(W * 0.58, (H - 44 * k) * 1.6)
         mh = mw / 1.6
-        x0, y0 = W - mw - 18, (H - mh) / 2 + 6
+        x0, y0 = W - mw - 20 * k, (H - mh) / 2 + 8 * k
         cv.create_rectangle(x0, y0, x0 + mw, y0 + mh, fill=mix(bg, C["card"], 0.6), outline=C["line"], width=1)
         for i in range(1, 6):
             cv.create_line(x0 + mw * i / 6, y0, x0 + mw * i / 6, y0 + mh, fill=mix(C["line"], bg, 0.35))
         for i in range(1, 4):
             cv.create_line(x0, y0 + mh * i / 4, x0 + mw, y0 + mh * i / 4, fill=mix(C["line"], bg, 0.35))
-        cv.create_text(x0, y0 - 11, text="MAPA DE MIRADA", anchor="w", fill=C["muted"], font=font(9, "bold"))
+        cv.create_text(x0, y0 - 12 * k, text=t("map.title"), anchor="w", fill=C["muted"], font=cfont(11, k, "bold"))
         n = len(self.trail)
         for i, (tx, ty) in enumerate(self.trail):
             f = (i + 1) / max(n, 1)
-            r = 2 + 5 * f
+            r = (2 + 5 * f) * k
             px, py = x0 + min(max(tx, 0), 1) * mw, y0 + min(max(ty, 0), 1) * mh
             cv.create_oval(px - r, py - r, px + r, py + r, fill=mix(bg, self.col, 0.12 + 0.6 * f ** 2), outline="")
         if self.gaze:
             px, py = x0 + min(max(self.gaze[0], 0), 1) * mw, y0 + min(max(self.gaze[1], 0), 1) * mh
             cv.create_line(px, y0, px, y0 + mh, fill=mix(bg, self.col, 0.35))
             cv.create_line(x0, py, x0 + mw, py, fill=mix(bg, self.col, 0.35))
-            cv.create_oval(px - 9, py - 9, px + 9, py + 9, outline=self.col, width=2)
-            cv.create_oval(px - 3, py - 3, px + 3, py + 3, fill="#ffffff", outline="")
+            cv.create_oval(px - 9 * k, py - 9 * k, px + 9 * k, py + 9 * k, outline=self.col, width=max(1, round(2 * k)))
+            cv.create_oval(px - 3 * k, py - 3 * k, px + 3 * k, py + 3 * k, fill="#ffffff", outline="")
         else:
-            cv.create_text(x0 + mw / 2, y0 + mh / 2, text="sin mirada", fill=C["dim"], font=font(12))
+            cv.create_text(x0 + mw / 2, y0 + mh / 2, text=t("map.none"), fill=C["dim"], font=cfont(13, k))
 
 
 # =====================================================================================================
@@ -240,8 +280,9 @@ class Tile(ctk.CTkFrame):
         self.primary = primary
         self.base = C["accent"] if primary else C["tile"]
         self.hover = C["accent_hi"] if primary else C["tile_hi"]
-        super().__init__(parent, fg_color=self.base, corner_radius=14, border_width=1,
+        super().__init__(parent, fg_color=self.base, corner_radius=14, border_width=1, width=10, height=88,
                          border_color=C["accent_hi"] if primary else C["line"])
+        self.pack_propagate(False)
         self.command, self.enabled = command, True
         self.title = ctk.CTkLabel(self, text=f"{icon}  {title}", font=font(15, "bold"), anchor="w")
         self.sub = ctk.CTkLabel(self, text=sub, font=font(12), anchor="w", justify="left", wraplength=170)
@@ -255,7 +296,7 @@ class Tile(ctk.CTkFrame):
 
     def _colors(self):
         if not self.enabled:
-            return "#0f111a", C["dim"], "#3a3f52"
+            return "#0f111a", "#5d6379", "#454a5c"
         if self.primary:
             return self.base, C["on_accent"], C["on_accent_sub"]
         return self.base, C["text"], C["muted"]
@@ -287,7 +328,9 @@ class Tile(ctk.CTkFrame):
 
 class Stat(ctk.CTkFrame):
     def __init__(self, parent, label):
-        super().__init__(parent, fg_color=C["tile"], corner_radius=12, border_width=1, border_color=C["line"])
+        super().__init__(parent, fg_color=C["tile"], corner_radius=12, border_width=1, border_color=C["line"],
+                         width=10, height=66)
+        self.pack_propagate(False)
         ctk.CTkLabel(self, text=label.upper(), font=font(10, "bold"), text_color=C["muted"], anchor="w").pack(
             fill="x", padx=12, pady=(9, 0))
         self.val = ctk.CTkLabel(self, text="—", font=font(20, "bold"), text_color=C["dim"], anchor="w")
@@ -309,12 +352,14 @@ class TrackerProcess:
     def alive(self):
         return self.p is not None and self.p.poll() is None
 
-    def start(self, camera=0):
+    def start(self, camera=0, screen="auto"):
         if getattr(sys, "frozen", False):
             cmd = [sys.executable, "--tracker"]
         else:
             cmd = [sys.executable, "-u", os.path.join(BASE_DIR, TRACKER_FILE)]
         cmd += ["--panel", "--camera", str(camera)]
+        if screen and screen != "auto":
+            cmd += ["--screen", screen]
         env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
         self.code = None
         self.p = subprocess.Popen(cmd, cwd=BASE_DIR, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -359,9 +404,14 @@ class App(ctk.CTk):
         ctk.set_appearance_mode("dark")
         ctk.set_default_color_theme("blue")
         self.title(APP_NAME)
-        w, h = 1200, 800
-        self.geometry(f"{w}x{h}+{max(0, (self.winfo_screenwidth() - w) // 2)}+{max(0, (self.winfo_screenheight() - h) // 3)}")
-        self.minsize(1040, 720)
+        # tamaño y posicion teniendo en cuenta la escala de Windows (a 200 % la ventana mide el doble en pixeles)
+        k = scale_of(self)
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        w = int(min(1200, (sw - 40) / k))
+        h = int(min(800, (sh - 120) / k))
+        x, y = max(0, int((sw - w * k) // 2)), max(0, int((sh - h * k) // 3))
+        self.geometry(f"{w}x{h}+{x}+{y}")
+        self.minsize(min(1040, w), min(720, h))
         self.configure(fg_color=C["bg"])
 
         self.demo = demo
@@ -369,6 +419,10 @@ class App(ctk.CTk):
         self.panel = PB.PanelSide(BASE_DIR)
         self.store = PB.SettingsStore(BASE_DIR)
         self.store.load()
+        global LANG
+        LANG = self.store.extra.get("lang") if self.store.extra.get("lang") in I18N.LANGS else I18N.detect_lang()
+        self.screen_pref = str(self.store.extra.get("screen", "auto"))
+        self.log_hist, self.rebuilding = [], False
         self.baseline = {**FALLBACK, **(self.store.extra.get("baseline") or {})}
         self.values = {**self.baseline, **self.store.values}
         self.camera = int(self.store.extra.get("camera", 0))
@@ -381,9 +435,11 @@ class App(ctk.CTk):
         self.sliders, self.slider_labels, self.switch_vars = {}, {}, {}
         self.demo_t0 = time.time()
 
+        self.k = scale_of(self)
         self.build()
         self.show(page)
-        self.log_line("Panel listo." + ("  (modo demostración: sin cámara)" if demo else ""), "sys")
+        self.after(400, self.set_icon)
+        self.log_line(t("log.ready") + (t("log.demo") if demo else ""), "sys")
         self.refresh_widgets()
         self.protocol("WM_DELETE_WINDOW", self.on_close)
         self.after(120, self.tick)
@@ -406,21 +462,36 @@ class App(ctk.CTk):
             self.pages[name] = f
             builder(f)
 
+    def rebuild(self, page="settings"):
+        """Reconstruye toda la ventana (al cambiar de idioma)."""
+        self.rebuilding = True
+        try:
+            for w in (self.side, self.content):
+                w.destroy()
+            self.sliders, self.slider_labels, self.switch_vars = {}, {}, {}
+            self.build()
+            self.show(page)
+            self.refresh_widgets()
+            for stamp, text, tag in self.log_hist[-300:]:
+                self.write_log(stamp, text, tag)
+        finally:
+            self.rebuilding = False
+
     def build_sidebar(self):
-        side = ctk.CTkFrame(self, fg_color=C["side"], corner_radius=0, width=208)
+        side = self.side = ctk.CTkFrame(self, fg_color=C["side"], corner_radius=0, width=208)
         side.grid(row=0, column=0, sticky="nsw")
         side.grid_propagate(False)
         side.grid_rowconfigure(10, weight=1)
 
-        self.logo = ctk.CTkCanvas(side, width=176, height=84, bg=C["side"], highlightthickness=0)
+        self.logo = ctk.CTkCanvas(side, width=int(176 * self.k), height=int(84 * self.k), bg=C["side"], highlightthickness=0)
         self.logo.grid(row=0, column=0, padx=16, pady=(20, 0))
         ctk.CTkLabel(side, text="EYE TRACKER", font=font(18, "bold"), text_color=C["text"]).grid(row=1, column=0, pady=(0, 0))
-        ctk.CTkLabel(side, text="CONTROL CON LA MIRADA", font=font(9, "bold"), text_color=C["accent_hi"]).grid(row=2, column=0, pady=(0, 22))
+        ctk.CTkLabel(side, text=t("tagline"), font=font(9, "bold"), text_color=C["accent_hi"]).grid(row=2, column=0, pady=(0, 22))
         self.logo_col = C["muted"]
 
         self.nav = {}
-        for i, (key, text) in enumerate((("home", "◉   Inicio"), ("settings", "⚙   Ajustes"),
-                                         ("log", "☰   Registro"), ("help", "ⓘ   Ayuda"))):
+        for i, (key, text) in enumerate((("home", "◉   " + t("nav.home")), ("settings", "⚙   " + t("nav.settings")),
+                                         ("log", "☰   " + t("nav.log")), ("help", "ⓘ   " + t("nav.help")))):
             b = ctk.CTkButton(side, text=text, anchor="w", height=40, corner_radius=10, font=font(14),
                               fg_color="transparent", hover_color=C["tile"], text_color=C["muted"],
                               command=lambda k=key: self.show(k))
@@ -431,10 +502,20 @@ class App(ctk.CTk):
         self.pill.grid(row=11, column=0, sticky="ew", padx=14, pady=(0, 10))
         self.pill_dot = ctk.CTkLabel(self.pill, text="●", font=font(16), text_color=C["muted"])
         self.pill_dot.pack(side="left", padx=(12, 6), pady=10)
-        self.pill_text = ctk.CTkLabel(self.pill, text="Apagado", font=font(13, "bold"), text_color=C["text"])
+        self.pill_text = ctk.CTkLabel(self.pill, text=t("st.off"), font=font(13, "bold"), text_color=C["text"])
         self.pill_text.pack(side="left")
-        ctk.CTkLabel(side, text=f"v{VERSION} · todo se procesa en tu equipo", font=font(10), text_color=C["dim"]).grid(
+        ctk.CTkLabel(side, text=t("footer", v=VERSION), font=font(10), text_color=C["dim"]).grid(
             row=12, column=0, pady=(0, 16))
+
+    def set_icon(self):
+        try:
+            import tempfile
+            path = os.path.join(tempfile.gettempdir(), "eye_tracker_icon.ico")
+            if not os.path.exists(path):
+                make_icon(path)
+            self.iconbitmap(path)
+        except Exception:
+            pass
 
     def show(self, name):
         self.pages[name].tkraise()
@@ -456,49 +537,49 @@ class App(ctk.CTk):
         hero = card(left)
         hero.grid(row=0, column=0, sticky="ew")
         hero.grid_columnconfigure(0, weight=1)
-        self.hero_canvas = ctk.CTkCanvas(hero, height=200, bg=C["inset"], highlightthickness=0)
+        self.hero_canvas = ctk.CTkCanvas(hero, height=int(220 * self.k), bg=C["inset"], highlightthickness=0)
         self.hero_canvas.grid(row=0, column=0, columnspan=2, sticky="ew", padx=14, pady=(14, 0))
-        self.hero = Hero(self.hero_canvas, C["inset"])
+        self.hero = Hero(self.hero_canvas, C["inset"], self.k)
         head = ctk.CTkFrame(hero, fg_color="transparent")
         head.grid(row=1, column=0, sticky="ew", padx=20, pady=(10, 14))
-        self.hero_title = ctk.CTkLabel(head, text="Apagado", font=font(26, "bold"), text_color=C["text"], anchor="w")
+        self.hero_title = ctk.CTkLabel(head, text=t("st.off"), font=font(26, "bold"), text_color=C["text"], anchor="w")
         self.hero_title.pack(fill="x")
         self.hero_hint = ctk.CTkLabel(head, text="", font=font(13), text_color=C["muted"], anchor="w",
                                       justify="left", wraplength=360)
         self.hero_hint.pack(fill="x", pady=(2, 0))
-        self.start_btn = ctk.CTkButton(hero, text="▶  Iniciar", width=150, height=46, corner_radius=12,
+        self.start_btn = ctk.CTkButton(hero, text=t("btn.start"), width=150, height=46, corner_radius=12,
                                        font=font(15, "bold"), fg_color=C["accent"], hover_color=C["accent_hi"],
                                        text_color=C["on_accent"], command=self.toggle_run)
         self.start_btn.grid(row=1, column=1, padx=(0, 20), pady=(10, 14))
 
-        section(left, "Acciones", row=1, column=0, sticky="w", pady=(16, 6), padx=4)
+        section(left, t("sec.actions"), row=1, column=0, sticky="w", pady=(16, 6), padx=4)
         grid = ctk.CTkFrame(left, fg_color="transparent")
         grid.grid(row=2, column=0, sticky="ew")
         for c in range(3):
             grid.grid_columnconfigure(c, weight=1, uniform="tiles")
         self.tiles = {
-            "calibrate": Tile(grid, "◎", "Calibrar", "Completa · unos 55 s", lambda: self.send("calibrate"), primary=True),
-            "recenter": Tile(grid, "✛", "Recentrar", "Corrige el desfase · 2 s", lambda: self.send("recenter")),
-            "quick": Tile(grid, "⌖", "Reanclar", "5 puntos: escala y desfase · 10 s", lambda: self.send("quick")),
-            "test": Tile(grid, "✓", "Test de precisión", "9 puntos · 17 s", lambda: self.send("test")),
-            "gain": Tile(grid, "⇔", "Aplicar ganancia", "Según el último test", lambda: self.send("gain")),
-            "pause": Tile(grid, "⏸", "Pausa", "O cierra los ojos 2 s", lambda: self.send("pause")),
+            "calibrate": Tile(grid, "◉", t("tile.calibrate.t"), t("tile.calibrate.s"), lambda: self.send("calibrate"), primary=True),
+            "recenter": Tile(grid, "✛", t("tile.recenter.t"), t("tile.recenter.s"), lambda: self.send("recenter")),
+            "quick": Tile(grid, "⊕", t("tile.quick.t"), t("tile.quick.s"), lambda: self.send("quick")),
+            "test": Tile(grid, "✓", t("tile.test.t"), t("tile.test.s"), lambda: self.send("test")),
+            "gain": Tile(grid, "⇔", t("tile.gain.t"), t("tile.gain.s"), lambda: self.send("gain")),
+            "pause": Tile(grid, "‖", t("tile.pause.t"), t("tile.pause.s"), lambda: self.send("pause")),
         }
-        for i, t in enumerate(self.tiles.values()):
-            t.grid(row=i // 3, column=i % 3, sticky="nsew", padx=4, pady=4)
+        for i, tile in enumerate(self.tiles.values()):
+            tile.grid(row=i // 3, column=i % 3, sticky="nsew", padx=4, pady=4)
 
-        section(left, "En vivo", row=3, column=0, sticky="w", pady=(14, 6), padx=4)
+        section(left, t("sec.live"), row=3, column=0, sticky="w", pady=(14, 6), padx=4)
         stats = ctk.CTkFrame(left, fg_color="transparent")
         stats.grid(row=4, column=0, sticky="ew")
         self.stats = {}
-        for i, (k, lab) in enumerate((("fps", "Fotogramas"), ("posture", "Postura"), ("dist", "Distancia"),
-                                      ("error", "Error del test"), ("jitter", "Temblor"))):
+        for i, (k, lab) in enumerate((("fps", t("stat.fps")), ("posture", t("stat.posture")), ("dist", t("stat.dist")),
+                                      ("error", t("stat.error")), ("jitter", t("stat.jitter")))):
             stats.grid_columnconfigure(i, weight=1, uniform="stats")
             s = Stat(stats, lab)
             s.grid(row=0, column=i, sticky="ew", padx=4)
             self.stats[k] = s
 
-        section(left, "Actividad", row=5, column=0, sticky="w", pady=(14, 6), padx=4)
+        section(left, t("sec.activity"), row=5, column=0, sticky="w", pady=(14, 6), padx=4)
         act = card(left)
         act.grid(row=6, column=0, sticky="nsew")
         left.grid_rowconfigure(6, weight=1)
@@ -509,9 +590,9 @@ class App(ctk.CTk):
 
         # Funciones
         right.grid_columnconfigure(0, weight=1)
-        ctk.CTkLabel(right, text="Funciones", font=font(18, "bold"), text_color=C["accent_hi"], anchor="w").grid(
+        ctk.CTkLabel(right, text=t("fn.title"), font=font(18, "bold"), text_color=C["accent_hi"], anchor="w").grid(
             row=0, column=0, sticky="w", padx=20, pady=(18, 0))
-        ctk.CTkLabel(right, text="Se aplican al instante.", font=font(12), text_color=C["muted"], anchor="w").grid(
+        ctk.CTkLabel(right, text=t("fn.sub"), font=font(12), text_color=C["muted"], anchor="w").grid(
             row=1, column=0, sticky="w", padx=20, pady=(0, 8))
         for i, sw in enumerate(PB.SWITCHES):
             var = ctk.BooleanVar(value=bool(self.values.get(sw["key"])))
@@ -519,9 +600,9 @@ class App(ctk.CTk):
             row = ctk.CTkFrame(right, fg_color="transparent")
             row.grid(row=2 + i, column=0, sticky="ew", padx=20, pady=5)
             row.grid_columnconfigure(0, weight=1)
-            ctk.CTkLabel(row, text=sw["label"], font=font(14, "bold"), text_color=C["text"], anchor="w").grid(
+            ctk.CTkLabel(row, text=t(f"sw.{sw['key']}.label"), font=font(14, "bold"), text_color=C["text"], anchor="w").grid(
                 row=0, column=0, sticky="w")
-            ctk.CTkLabel(row, text=sw["help"], font=font(11), text_color=C["muted"], anchor="w", justify="left",
+            ctk.CTkLabel(row, text=t(f"sw.{sw['key']}.help"), font=font(11), text_color=C["muted"], anchor="w", justify="left",
                          wraplength=230).grid(row=1, column=0, sticky="w")
             ctk.CTkSwitch(row, text="", variable=var, width=44, progress_color=C["accent"], button_color=C["accent_hi"],
                           button_hover_color="#ffffff", fg_color=C["track"],
@@ -535,19 +616,20 @@ class App(ctk.CTk):
         top = ctk.CTkFrame(page, fg_color="transparent")
         top.grid(row=0, column=0, sticky="ew", pady=(0, 8))
         top.grid_columnconfigure(0, weight=1)
-        ctk.CTkLabel(top, text="Ajustes finos", font=font(24, "bold"), text_color=C["text"], anchor="w").grid(
+        ctk.CTkLabel(top, text=t("set.title"), font=font(24, "bold"), text_color=C["text"], anchor="w").grid(
             row=0, column=0, sticky="w", padx=4)
-        ctk.CTkLabel(top, text="Todo se aplica en caliente y se guarda solo. Cambia un valor cada vez y prueba.",
+        ctk.CTkLabel(top, text=t("set.sub"),
                      font=font(13), text_color=C["muted"], anchor="w").grid(row=1, column=0, sticky="w", padx=4)
-        ctk.CTkButton(top, text="Restablecer", width=120, height=34, corner_radius=10, fg_color=C["tile"],
+        ctk.CTkButton(top, text=t("set.reset"), width=120, height=34, corner_radius=10, fg_color=C["tile"],
                       hover_color=C["tile_hi"], text_color=C["text"], font=font(13), command=self.reset_settings).grid(
             row=0, column=1, rowspan=2, padx=4)
 
-        body = ctk.CTkScrollableFrame(page, fg_color="transparent", scrollbar_button_color=C["track"],
+        body = self.settings_body = ctk.CTkScrollableFrame(page, fg_color="transparent", scrollbar_button_color=C["track"],
                                       scrollbar_button_hover_color=C["accent"])
         body.grid(row=1, column=0, sticky="nsew")
         body.grid_columnconfigure(0, weight=1)
-        for gi, (gkey, gtitle, gsub) in enumerate(GROUPS):
+        for gi, gkey in enumerate(GROUPS):
+            gtitle, gsub = t(f"grp.{gkey}.title"), t(f"grp.{gkey}.sub")
             cd = card(body)
             cd.grid(row=gi, column=0, sticky="ew", pady=6, padx=2)
             cd.grid_columnconfigure(0, weight=1)
@@ -558,26 +640,124 @@ class App(ctk.CTk):
             for si, spec in enumerate(s for s in PB.SPEC if s["group"] == gkey):
                 self.slider_row(cd, spec, 2 + si)
 
-        cam = card(body)
-        cam.grid(row=len(GROUPS), column=0, sticky="ew", pady=6, padx=2)
-        cam.grid_columnconfigure(0, weight=1)
-        ctk.CTkLabel(cam, text="Cámara", font=font(16, "bold"), text_color=C["accent_hi"], anchor="w").grid(
+        # idioma
+        lang = card(body)
+        lang.grid(row=len(GROUPS), column=0, sticky="ew", pady=6, padx=2)
+        lang.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(lang, text=t("lang.title"), font=font(16, "bold"), text_color=C["accent_hi"], anchor="w").grid(
             row=0, column=0, sticky="w", padx=20, pady=(16, 0))
-        ctk.CTkLabel(cam, text="Si tienes varias cámaras, elige cuál usar. Se aplica al iniciar el tracker.",
-                     font=font(12), text_color=C["muted"], anchor="w").grid(row=1, column=0, sticky="w", padx=20)
+        ctk.CTkLabel(lang, text=t("lang.sub"), font=font(12), text_color=C["muted"], anchor="w").grid(
+            row=1, column=0, sticky="w", padx=20, pady=(0, 14))
+        self.lang_menu = self.option_menu(lang, list(I18N.LANGS.values()), self.on_language, I18N.LANGS[LANG], 160)
+        self.lang_menu.grid(row=0, column=1, rowspan=2, padx=20, pady=16)
+
+        # resolucion de pantalla
+        scr = card(body)
+        scr.grid(row=len(GROUPS) + 1, column=0, sticky="ew", pady=6, padx=2)
+        scr.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(scr, text=t("scr.title"), font=font(16, "bold"), text_color=C["accent_hi"], anchor="w").grid(
+            row=0, column=0, sticky="w", padx=20, pady=(16, 0))
+        ctk.CTkLabel(scr, text=t("scr.sub"), font=font(12), text_color=C["muted"], anchor="w", justify="left",
+                     wraplength=560).grid(row=1, column=0, sticky="w", padx=20)
+        self.scr_info = ctk.CTkLabel(scr, text="", font=font(12, "bold"), text_color=C["text"], anchor="w", justify="left")
+        self.scr_info.grid(row=2, column=0, sticky="w", padx=20, pady=(8, 0))
+        ctk.CTkLabel(scr, text=t("scr.note"), font=font(11), text_color=C["amber"], anchor="w", justify="left",
+                     wraplength=560).grid(row=3, column=0, sticky="w", padx=20, pady=(2, 16))
+        self.scr_menu = self.option_menu(scr, self.screen_options(), self.on_screen_choice, self.screen_label(), 170)
+        self.scr_menu.grid(row=0, column=1, rowspan=2, padx=20, pady=(16, 0), sticky="ne")
+        self.scr_row = ctk.CTkFrame(scr, fg_color="transparent")
+        self.scr_row.grid(row=2, column=1, rowspan=2, padx=20, pady=(4, 12), sticky="e")
+        self.scr_w = ctk.CTkEntry(self.scr_row, width=78, placeholder_text=t("scr.width"), justify="center")
+        self.scr_h = ctk.CTkEntry(self.scr_row, width=78, placeholder_text=t("scr.height"), justify="center")
+        self.scr_w.pack(side="left")
+        ctk.CTkLabel(self.scr_row, text="×", text_color=C["muted"]).pack(side="left", padx=4)
+        self.scr_h.pack(side="left")
+        ctk.CTkButton(self.scr_row, text=t("scr.apply"), width=84, height=28, corner_radius=8, fg_color=C["accent"],
+                      hover_color=C["accent_hi"], text_color=C["on_accent"], font=font(12, "bold"),
+                      command=self.apply_custom_screen).pack(side="left", padx=(8, 0))
+        if self.screen_label() != t("scr.custom"):
+            self.scr_row.grid_remove()
+        else:
+            w, _x, h = self.screen_pref.partition("x")
+            self.scr_w.insert(0, w)
+            self.scr_h.insert(0, h)
+
+        # camara
+        cam = card(body)
+        cam.grid(row=len(GROUPS) + 2, column=0, sticky="ew", pady=6, padx=2)
+        cam.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(cam, text=t("cam.title"), font=font(16, "bold"), text_color=C["accent_hi"], anchor="w").grid(
+            row=0, column=0, sticky="w", padx=20, pady=(16, 0))
+        ctk.CTkLabel(cam, text=t("cam.sub"), font=font(12), text_color=C["muted"], anchor="w").grid(
+            row=1, column=0, sticky="w", padx=20, pady=(0, 14))
         self.cam_seg = ctk.CTkSegmentedButton(cam, values=["0", "1", "2", "3"], command=self.on_camera,
                                               selected_color=C["accent"], selected_hover_color=C["accent_hi"],
                                               unselected_color=C["tile"], fg_color=C["tile"],
-                                              text_color=C["on_accent"], font=font(13, "bold"))
+                                              text_color=C["text"], font=font(13, "bold"))
         self.cam_seg.set(str(self.camera))
         self.cam_seg.grid(row=0, column=1, rowspan=2, padx=20, pady=16)
+
+    def option_menu(self, parent, values, command, current, width):
+        m = ctk.CTkOptionMenu(parent, values=values, command=command, width=width, height=34, corner_radius=10,
+                              fg_color=C["tile"], button_color=C["tile_hi"], button_hover_color=C["track"],
+                              dropdown_fg_color=C["card"], dropdown_hover_color=C["tile_hi"], text_color=C["text"],
+                              dropdown_text_color=C["text"], font=font(13), dropdown_font=font(13))
+        m.set(current)
+        return m
+
+    # ---- idioma y pantalla
+    def on_language(self, label):
+        global LANG
+        code = next((c for c, n in I18N.LANGS.items() if n == label), LANG)
+        if code == LANG:
+            return
+        LANG = code
+        self.store.extra["lang"] = code
+        self.save_now()
+        self.after(50, self.rebuild)
+
+    def screen_options(self):
+        return [t("scr.auto")] + [p.replace("x", "×") for p in SCREEN_PRESETS] + [t("scr.custom")]
+
+    def screen_label(self):
+        if self.screen_pref == "auto":
+            return t("scr.auto")
+        if self.screen_pref in SCREEN_PRESETS:
+            return self.screen_pref.replace("x", "×")
+        return t("scr.custom")
+
+    def set_screen(self, pref):
+        self.screen_pref = pref
+        self.store.extra["screen"] = pref
+        self.save_now()
+        self.log_line(t("scr.saved_auto") if pref == "auto" else t("scr.saved", v=pref.replace("x", "×")), "warn")
+
+    def on_screen_choice(self, label):
+        if label == t("scr.custom"):
+            self.scr_row.grid()
+            if not (self.scr_w.get() and self.scr_h.get()):
+                self.scr_w.insert(0, str(self.winfo_screenwidth()))
+                self.scr_h.insert(0, str(self.winfo_screenheight()))
+            return
+        self.scr_row.grid_remove()
+        self.set_screen("auto" if label == t("scr.auto") else label.replace("×", "x"))
+
+    def apply_custom_screen(self):
+        try:
+            w, h = int(self.scr_w.get()), int(self.scr_h.get())
+            if not (320 <= w <= 16384 and 320 <= h <= 16384):
+                raise ValueError
+        except ValueError:
+            self.log_line(t("scr.invalid"), "err")
+            return
+        self.set_screen(f"{w}x{h}")
 
     def slider_row(self, parent, spec, row):
         key = spec["key"]
         f = ctk.CTkFrame(parent, fg_color="transparent")
         f.grid(row=row, column=0, sticky="ew", padx=20, pady=(8, 6), columnspan=2)
         f.grid_columnconfigure(0, weight=1)
-        ctk.CTkLabel(f, text=spec["label"], font=font(14, "bold"), text_color=C["text"], anchor="w").grid(
+        ctk.CTkLabel(f, text=t(f"spec.{key}.label"), font=font(14, "bold"), text_color=C["text"], anchor="w").grid(
             row=0, column=0, sticky="w")
         lab = ctk.CTkLabel(f, text="", font=font(14, "bold"), text_color=C["accent_hi"], anchor="e")
         lab.grid(row=0, column=1, sticky="e")
@@ -586,7 +766,7 @@ class App(ctk.CTk):
                            progress_color=C["accent"], button_color=C["accent_hi"], button_hover_color="#ffffff",
                            fg_color=C["track"], command=lambda v, k=key: self.on_slider(k, v))
         sl.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(6, 2))
-        ctk.CTkLabel(f, text=spec["help"], font=font(11), text_color=C["muted"], anchor="w", justify="left",
+        ctk.CTkLabel(f, text=t(f"spec.{key}.help"), font=font(11), text_color=C["muted"], anchor="w", justify="left",
                      wraplength=640).grid(row=2, column=0, columnspan=2, sticky="w")
         self.sliders[key], self.slider_labels[key] = sl, lab
 
@@ -597,9 +777,9 @@ class App(ctk.CTk):
         top = ctk.CTkFrame(page, fg_color="transparent")
         top.grid(row=0, column=0, sticky="ew", pady=(0, 8))
         top.grid_columnconfigure(0, weight=1)
-        ctk.CTkLabel(top, text="Registro", font=font(24, "bold"), text_color=C["text"], anchor="w").grid(
+        ctk.CTkLabel(top, text=t("log.title"), font=font(24, "bold"), text_color=C["text"], anchor="w").grid(
             row=0, column=0, sticky="w", padx=4)
-        for i, (txt, cmd) in enumerate((("Copiar", self.copy_log), ("Limpiar", self.clear_log))):
+        for i, (txt, cmd) in enumerate(((t("log.copy"), self.copy_log), (t("log.clear"), self.clear_log))):
             ctk.CTkButton(top, text=txt, width=92, height=34, corner_radius=10, fg_color=C["tile"],
                           hover_color=C["tile_hi"], text_color=C["text"], font=font(13), command=cmd).grid(
                 row=0, column=1 + i, padx=4)
@@ -620,7 +800,7 @@ class App(ctk.CTk):
     def build_help(self, page):
         page.grid_columnconfigure(0, weight=1)
         page.grid_rowconfigure(1, weight=1)
-        ctk.CTkLabel(page, text="Ayuda", font=font(24, "bold"), text_color=C["text"], anchor="w").grid(
+        ctk.CTkLabel(page, text=t("help.title"), font=font(24, "bold"), text_color=C["text"], anchor="w").grid(
             row=0, column=0, sticky="w", padx=4, pady=(0, 8))
         body = ctk.CTkScrollableFrame(page, fg_color="transparent", scrollbar_button_color=C["track"],
                                       scrollbar_button_hover_color=C["accent"])
@@ -640,30 +820,25 @@ class App(ctk.CTk):
                              wraplength=290).grid(row=1 + i, column=1, sticky="w", padx=(0, 18), pady=4)
             ctk.CTkFrame(cd, fg_color="transparent", width=1, height=10).grid(row=99, column=0)
 
-        block(0, 0, "Con los ojos", [("2 parpadeos", "Clic izquierdo."), ("Largo", "Cierra los ojos ~0,7 s: clic derecho."),
-                                      ("2 s", "Cierra los ojos 2 s: pausa o reanuda."),
-                                      ("Boca", "Abrir la boca pulsa la barra espaciadora."),
-                                      ("Cejas", "Levantar las cejas pulsa Esc."),
-                                      ("Cabeza", "Inclinarla sube o baja el volumen.")])
-        block(0, 1, "Si el cursor se desvía", [("1º", "Mira al centro y pulsa Recentrar (2 s)."),
-                                               ("2º", "Si sigue mal, Reanclar corrige también la escala (10 s)."),
-                                               ("3º", "Solo si nada funciona, Calibrar de nuevo."),
-                                               ("Postura", "Si avisa de que has cambiado de postura, recentra."),
-                                               ("Test", "Mide el error real. Si sugiere ganancia, aplícala.")])
-        block(1, 0, "Atajos en la ventana de la cámara", [("C", "Calibrar"), ("R", "Recentrar"), ("V", "Reanclar"),
-                                                           ("T", "Test"), ("G", "Aplicar ganancia"), ("P", "Pausa"),
-                                                           ("Q", "Salir")])
-        block(1, 1, "Más atajos", [("N", "Imán"), ("B", "Barrido"), ("F", "Fijaciones"), ("H", "Cabeza"),
-                                    ("A", "Acciones"), ("D", "Permanencia"), ("+ / −", "Ganancia")])
-        block(2, 0, "Privacidad", [("100 %", "Todo se procesa en tu equipo."), ("Sin imágenes", "No se guarda ni se envía ninguna imagen: "
-                                   "la cámara solo alimenta el seguimiento en memoria."),
-                                   ("Archivos", "Solo se guardan tu calibración y estos ajustes.")], span=2)
+        block(0, 0, t("help.eyes.title"), [(t("help.eyes.1.k"), t("help.eyes.1.v")), (t("help.eyes.2.k"), t("help.eyes.2.v")),
+                                           ("2 s", t("help.eyes.3.v")), (t("help.eyes.4.k"), t("help.eyes.4.v")),
+                                           (t("help.eyes.5.k"), t("help.eyes.5.v")), (t("help.eyes.6.k"), t("help.eyes.6.v"))])
+        block(0, 1, t("help.drift.title"), [("1º", t("help.drift.1")), ("2º", t("help.drift.2")), ("3º", t("help.drift.3")),
+                                            (t("help.drift.4.k"), t("help.drift.4")), (t("help.drift.5.k"), t("help.drift.5"))])
+        block(1, 0, t("help.keys.title"), [("C", t("tile.calibrate.t")), ("R", t("tile.recenter.t")), ("V", t("tile.quick.t")),
+                                           ("T", t("help.k.test")), ("G", t("tile.gain.t")), ("P", t("tile.pause.t")),
+                                           ("Q", t("help.k.quit"))])
+        block(1, 1, t("help.more.title"), [("N", t("help.m.magnet")), ("B", t("help.m.scan")), ("F", t("help.m.fix")),
+                                           ("H", t("help.m.head")), ("A", t("help.m.actions")), ("D", t("help.m.dwell")),
+                                           ("+ / −", t("help.m.gain"))])
+        block(2, 0, t("help.priv.title"), [(t("help.priv.1.k"), t("help.priv.1")), (t("help.priv.2.k"), t("help.priv.2")),
+                                           (t("help.priv.3.k"), t("help.priv.3"))], span=2)
 
     # --------------------------------------------------------------------------------- ajustes
     def fmt(self, spec, v):
         sc = spec.get("scale", 1.0)
         d = spec.get("digits_view", spec["digits"])
-        unit = f" {spec['unit']}" if spec["unit"] else ""
+        unit = f" {t('unit.width') if spec['unit'] == '% ancho' else spec['unit']}" if spec["unit"] else ""
         return f"{v * sc:.{d}f}{unit}"
 
     def refresh_widgets(self):
@@ -729,13 +904,13 @@ class App(ctk.CTk):
         if self.proc.alive() and not self.demo:
             self.panel.set_values(self.baseline)
         self.save_now()
-        self.log_line("Ajustes restablecidos a los valores del tracker.", "ok")
+        self.log_line(t("log.reset"), "ok")
 
     def on_camera(self, v):
         self.camera = int(v)
         self.save_now()
         if self.proc.alive():
-            self.log_line("La cámara nueva se usará la próxima vez que inicies el tracker.", "warn")
+            self.log_line(t("log.cam"), "warn")
 
     # --------------------------------------------------------------------------------- acciones
     def toggle_run(self):
@@ -746,28 +921,28 @@ class App(ctk.CTk):
 
     def start_tracker(self):
         if self.demo:
-            self.log_line("Modo demostración: no hay tracker real.", "warn")
+            self.log_line(t("log.demo.nostart"), "warn")
             return
         if not os.path.exists(os.path.join(BASE_DIR, TRACKER_FILE)) and not getattr(sys, "frozen", False):
-            self.log_line(f"No encuentro {TRACKER_FILE} junto al panel.", "err")
+            self.log_line(t("log.notfound", file=TRACKER_FILE), "err")
             return
         self.save_now()
         self.panel.start_session(self.store.values)
         try:
-            self.proc.start(self.camera)
+            self.proc.start(self.camera, self.screen_pref)
         except Exception as e:
-            self.log_line(f"No se pudo lanzar el tracker: {e}", "err")
+            self.log_line(t("log.launchfail", e=e), "err")
             return
         self.expect_run, self.stopping, self.got_status = True, False, False
         self.started_at = time.time()
-        self.log_line("Iniciando el tracker…", "sys")
+        self.log_line(t("log.starting"), "sys")
 
     def stop_tracker(self):
         if self.demo or not self.proc.alive():
             return
         self.stopping = True
         self.panel.send("quit")
-        self.log_line("Deteniendo…", "sys")
+        self.log_line(t("log.stopping"), "sys")
         self.after(150, lambda t0=time.time(): self.wait_stop(t0))
 
     def wait_stop(self, t0):
@@ -780,7 +955,7 @@ class App(ctk.CTk):
 
     def send(self, cmd):
         if self.demo:
-            self.log_line(f"(demo) orden «{cmd}»", "sys")
+            self.log_line(t("log.demo.cmd", cmd=cmd), "sys")
             return
         if self.proc.alive():
             self.panel.send(cmd)
@@ -807,6 +982,9 @@ class App(ctk.CTk):
         return base
 
     def tick(self):
+        if self.rebuilding:
+            self.after(200, self.tick)
+            return
         try:
             self.drain_log()
             st = self.demo_status() if self.demo else self.panel.status()
@@ -855,9 +1033,9 @@ class App(ctk.CTk):
         if code is not None:
             clean = self.stopping or code == 0
             if clean:
-                self.log_line("Tracker detenido.", "sys")
+                self.log_line(t("log.stopped"), "sys")
             else:
-                self.log_line(f"El tracker se cerró de forma inesperada (código {code}). Revisa el Registro.", "err")
+                self.log_line(t("log.crash", code=code), "err")
             self.expect_run, self.stopping = False, False
             self.ui_state = "off" if clean else "error"
         elif self.demo:
@@ -892,28 +1070,29 @@ class App(ctk.CTk):
             self.report_test(st, quiet=True)
 
     def report_test(self, st, quiet=False):
-        t = (st or {}).get("test")
-        if not t or t.get("t", 0) <= self.last_test_t:
+        tt = (st or {}).get("test")
+        if not tt or tt.get("t", 0) <= self.last_test_t:
             return
-        self.last_test_t = t["t"]
+        self.last_test_t = tt["t"]
         if quiet:
             return
-        msg = f"Test: error medio {t['error_px']:.0f} px · temblor {t['jitter_px']:.0f} px"
-        if t.get("gain"):
-            msg += f" · ganancia sugerida ×{t['gain'][0]:.2f} / ×{t['gain'][1]:.2f}"
+        msg = t("log.test", e=f"{tt['error_px']:.0f}", j=f"{tt['jitter_px']:.0f}")
+        if tt.get("gain"):
+            msg += t("log.test.gain", a=f"{tt['gain'][0]:.2f}", b=f"{tt['gain'][1]:.2f}")
         self.log_line(msg, "ok")
 
     def update_view(self, st):
         s = self.ui_state
-        title, color, _closed, _pupil = STATES[s]
+        title_key, color, _closed, _pupil = STATES[s]
+        title = t(title_key)
         busy_kind = (st or {}).get("busy") if st else ""
-        if s == "busy":
-            title = BUSY_TITLES.get(busy_kind, title)
+        if s == "busy" and busy_kind:
+            title = t(f"busy.{busy_kind}")
         self.hero_title.configure(text=title, text_color=C["text"] if s == "running" else color)
         self.pill_dot.configure(text_color=color)
-        self.pill_text.configure(text={"running": "Activo", "starting": "Iniciando", "noface": "Sin cara", "error": "Error"}.get(s, title))
+        self.pill_text.configure(text=t(f"pill.{s}") if s in ("running", "starting", "noface", "error") else title)
         run = s not in ("off", "error")
-        self.start_btn.configure(text="■  Detener" if run else "▶  Iniciar",
+        self.start_btn.configure(text=t("btn.stop") if run else t("btn.start"),
                                  fg_color=C["tile"] if run else C["accent"],
                                  hover_color=C["tile_hi"] if run else C["accent_hi"],
                                  text_color=C["text"] if run else C["on_accent"])
@@ -921,31 +1100,31 @@ class App(ctk.CTk):
         # pista contextual
         hint, hcol = "", C["muted"]
         if s == "off":
-            hint = "Pulsa Iniciar. La primera vez, calibra: dura menos de un minuto."
+            hint = t("hint.off")
         elif s == "error":
-            hint = "El tracker no pudo seguir. Mira el Registro para ver el motivo."
+            hint = t("hint.error")
             hcol = C["red"]
         elif s == "starting":
-            hint = "Abriendo la cámara y cargando el modelo…"
+            hint = t("hint.starting")
             if time.time() - self.started_at > 25:
-                hint, hcol = "Tarda más de lo normal. Revisa el Registro por si hay un error.", C["amber"]
+                hint, hcol = t("hint.slow"), C["amber"]
         elif s == "nocal":
-            hint, hcol = "Pulsa Calibrar y sigue los puntos con la mirada, con la cabeza quieta.", C["amber"]
+            hint, hcol = t("hint.nocal"), C["amber"]
         elif s == "busy":
-            hint, hcol = "Sigue las indicaciones de la pantalla completa. El panel vuelve solo al terminar.", C["green"]
+            hint, hcol = t("hint.busy"), C["green"]
         elif s == "paused":
-            hint = "El cursor no se mueve. Pulsa Pausa de nuevo, o cierra los ojos 2 s."
+            hint = t("hint.paused")
         elif s == "noface":
-            hint = "Colócate frente a la cámara con buena luz en la cara."
+            hint = t("hint.noface")
         elif s == "stalled":
-            hint, hcol = "El tracker no responde. Si no vuelve en unos segundos, detenlo y vuelve a iniciar.", C["amber"]
+            hint, hcol = t("hint.stalled"), C["amber"]
         elif st and st.get("posture") == "DRIFT":
-            hint, hcol = (f"Has cambiado de postura (~{st.get('posture_px', 0):.0f} px). Mira al centro y pulsa Recentrar.",
-                          C["amber"])
+            hint, hcol = t("hint.drift", px=f"{st.get('posture_px', 0):.0f}"), C["amber"]
         elif st and st.get("scanning"):
-            hint = "Barrido · " + st.get("magnet_hud", "").lstrip("| ").replace("IMAN ", "")
+            hint = t("hint.scan", txt=st.get("magnet_hud", "").lstrip("| ").replace("IMAN ", ""))
         elif st and st.get("magnet_hud"):
-            hint = st["magnet_hud"].lstrip("| ").replace("IMAN ", "Imán · ").replace(" BARRIDO", " · barrido")
+            hint = st["magnet_hud"].lstrip("| ").replace("IMAN ", t("hint.magnet") + " · ").replace(
+                " BARRIDO", " · " + t("hint.scanword"))
         self.hero_hint.configure(text=hint, text_color=hcol)
 
         # tiles
@@ -956,12 +1135,13 @@ class App(ctk.CTk):
             self.tiles[k].set_enabled(cal)
         self.tiles["gain"].set_enabled(cal and bool((st.get("test") or {}).get("gain")))
         self.tiles["pause"].set_enabled(cal)
-        self.tiles["pause"].set_text("Reanudar" if s == "paused" else "Pausa", icon="▶" if s == "paused" else "⏸")
-        t = (st or {}).get("test") or {}
-        if t.get("gain"):
-            self.tiles["gain"].set_text(sub=f"Sugerida ×{t['gain'][0]:.2f} / ×{t['gain'][1]:.2f}")
+        self.tiles["pause"].set_text(t("tile.resume.t") if s == "paused" else t("tile.pause.t"),
+                                     icon="▶" if s == "paused" else "‖")
+        tt = (st or {}).get("test") or {}
+        if tt.get("gain"):
+            self.tiles["gain"].set_text(sub=t("tile.gain.sug", a=f"{tt['gain'][0]:.2f}", b=f"{tt['gain'][1]:.2f}"))
         else:
-            self.tiles["gain"].set_text(sub="Según el último test")
+            self.tiles["gain"].set_text(sub=t("tile.gain.s"))
 
         # medidas en vivo
         if st and run and s != "busy":
@@ -995,6 +1175,9 @@ class App(ctk.CTk):
                               idle_blink=s not in ("running", "off", "paused"))
 
     def animate(self):
+        if self.rebuilding:
+            self.after(60, self.animate)
+            return
         a = getattr(self, "hero_args", None)
         if a:
             self.hero.set_state(a["color"], a["closed"], a["pupil"], a["gaze"], a["spin_on"], a["idle_blink"])
@@ -1004,8 +1187,9 @@ class App(ctk.CTk):
             self.hero.draw()
         if self.anim_n % 4 == 0:                      # el logo cambia despacio: no hace falta a 30 fps
             self.logo.delete("all")
-            draw_iris(self.logo, 88, 42, 28, self.logo_col, C["side"], (0, 0), self.hero.closed, self.hero.pupil,
-                      self.hero.spin, detail=True)
+            k = self.k
+            draw_iris(self.logo, 88 * k, 42 * k, 28 * k, self.logo_col, C["side"], (0, 0), self.hero.closed,
+                      self.hero.pupil, self.hero.spin, detail=True, k=k)
         self.after(40, self.animate)
 
     # ------------------------------------------------------------------------------------ log
@@ -1024,6 +1208,10 @@ class App(ctk.CTk):
 
     def log_line(self, text, tag="sys"):
         stamp = time.strftime("%H:%M:%S")
+        self.log_hist = (self.log_hist + [(stamp, text, tag)])[-400:]
+        self.write_log(stamp, text, tag)
+
+    def write_log(self, stamp, text, tag):
         self.log.configure(state="normal")
         self.log.insert("end", f"{stamp}  {text}\n", tag)
         if int(self.log.index("end-1c").split(".")[0]) > 1500:
@@ -1061,6 +1249,13 @@ def main():
         sys.argv = [path] + [a for a in sys.argv[1:] if a != "--tracker"]
         runpy.run_path(path, run_name="__main__")
         return
+    if "--scale" in sys.argv:                          # solo para probar otros tamaños: --scale 2
+        try:
+            f = float(sys.argv[sys.argv.index("--scale") + 1])
+            ctk.set_widget_scaling(f)
+            ctk.set_window_scaling(f)
+        except (ValueError, IndexError):
+            pass
     demo = None
     if "--demo" in sys.argv:
         i = sys.argv.index("--demo")
@@ -1069,7 +1264,14 @@ def main():
     if "--page" in sys.argv:
         page = sys.argv[sys.argv.index("--page") + 1]
     try:
-        App(demo, page).mainloop()
+        app = App(demo, page)
+        if "--lang" in sys.argv:                       # solo pruebas
+            global LANG
+            LANG = sys.argv[sys.argv.index("--lang") + 1]
+            app.rebuild(page)
+        if "--scroll" in sys.argv:
+            app.after(800, lambda: app.settings_body._parent_canvas.yview_moveto(1.0))
+        app.mainloop()
     except Exception:
         import traceback
         _fatal("Eye Tracker: el panel no pudo abrirse", traceback.format_exc())
