@@ -52,6 +52,11 @@ except ImportError:
 import panel_bridge as PB
 import panel_i18n as I18N
 
+try:
+    import panel_preview as PV
+except Exception:                                  # sin numpy: el panel funciona igual, sin vista de cámara
+    PV = None
+
 APP_NAME = "Eye Tracker"
 VERSION = "1.0"
 BASE_DIR = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
@@ -352,7 +357,7 @@ class TrackerProcess:
     def alive(self):
         return self.p is not None and self.p.poll() is None
 
-    def start(self, camera=0, screen="auto"):
+    def start(self, camera=0, screen="auto", preview=None, window=False):
         if getattr(sys, "frozen", False):
             cmd = [sys.executable, "--tracker"]
         else:
@@ -360,6 +365,10 @@ class TrackerProcess:
         cmd += ["--panel", "--camera", str(camera)]
         if screen and screen != "auto":
             cmd += ["--screen", screen]
+        if preview:
+            cmd += ["--preview", preview]
+            if window:
+                cmd += ["--window"]
         env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
         self.code = None
         self.p = subprocess.Popen(cmd, cwd=BASE_DIR, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -422,6 +431,13 @@ class App(ctk.CTk):
         global LANG
         LANG = self.store.extra.get("lang") if self.store.extra.get("lang") in I18N.LANGS else I18N.detect_lang()
         self.screen_pref = str(self.store.extra.get("screen", "auto"))
+        self.window_ext = bool(self.store.extra.get("window", False))
+        self.preview, self.cam_img, self.cam_seen, self.cam_shown = None, None, 0.0, False
+        if PV is not None:
+            try:
+                self.preview = PV.PreviewOwner()
+            except Exception:
+                self.preview = None
         self.log_hist, self.rebuilding = [], False
         self.baseline = {**FALLBACK, **(self.store.extra.get("baseline") or {})}
         self.values = {**self.baseline, **self.store.values}
@@ -590,15 +606,29 @@ class App(ctk.CTk):
 
         # Funciones
         right.grid_columnconfigure(0, weight=1)
+        if self.preview is not None:
+            ctk.CTkLabel(right, text=t("cam.live"), font=font(18, "bold"), text_color=C["accent_hi"], anchor="w").grid(
+                row=0, column=0, sticky="w", padx=20, pady=(18, 6))
+            box = ctk.CTkFrame(right, fg_color=C["inset"], corner_radius=10, width=264, height=149)
+            box.grid(row=1, column=0, padx=20)
+            box.pack_propagate(False)
+            from PIL import Image
+            self.cam_blank = Image.new("RGB", (16, 9), C["inset"])
+            self.cam_img = ctk.CTkImage(light_image=self.cam_blank, size=(264, 149))
+            self.cam_label = ctk.CTkLabel(box, text=t("cam.off"), font=font(12), text_color=C["dim"],
+                                          image=self.cam_img, compound="center")
+            self.cam_label.pack(fill="both", expand=True)
+            ctk.CTkLabel(right, text=t("cam.privacy"), font=font(10), text_color=C["dim"], anchor="w", justify="left",
+                         wraplength=250).grid(row=2, column=0, sticky="w", padx=20, pady=(4, 10))
         ctk.CTkLabel(right, text=t("fn.title"), font=font(18, "bold"), text_color=C["accent_hi"], anchor="w").grid(
-            row=0, column=0, sticky="w", padx=20, pady=(18, 0))
+            row=3, column=0, sticky="w", padx=20, pady=(8, 0))
         ctk.CTkLabel(right, text=t("fn.sub"), font=font(12), text_color=C["muted"], anchor="w").grid(
-            row=1, column=0, sticky="w", padx=20, pady=(0, 8))
+            row=4, column=0, sticky="w", padx=20, pady=(0, 6))
         for i, sw in enumerate(PB.SWITCHES):
             var = ctk.BooleanVar(value=bool(self.values.get(sw["key"])))
             self.switch_vars[sw["key"]] = var
             row = ctk.CTkFrame(right, fg_color="transparent")
-            row.grid(row=2 + i, column=0, sticky="ew", padx=20, pady=5)
+            row.grid(row=5 + i, column=0, sticky="ew", padx=20, pady=4)
             row.grid_columnconfigure(0, weight=1)
             ctk.CTkLabel(row, text=t(f"sw.{sw['key']}.label"), font=font(14, "bold"), text_color=C["text"], anchor="w").grid(
                 row=0, column=0, sticky="w")
@@ -607,7 +637,7 @@ class App(ctk.CTk):
             ctk.CTkSwitch(row, text="", variable=var, width=44, progress_color=C["accent"], button_color=C["accent_hi"],
                           button_hover_color="#ffffff", fg_color=C["track"],
                           command=lambda k=sw["key"]: self.on_switch(k)).grid(row=0, column=1, rowspan=2, padx=(8, 0))
-        right.grid_rowconfigure(2 + len(PB.SWITCHES), weight=1)
+        right.grid_rowconfigure(5 + len(PB.SWITCHES), weight=1)
 
     # ---- Ajustes
     def build_settings(self, page):
@@ -696,6 +726,44 @@ class App(ctk.CTk):
                                               text_color=C["text"], font=font(13, "bold"))
         self.cam_seg.set(str(self.camera))
         self.cam_seg.grid(row=0, column=1, rowspan=2, padx=20, pady=16)
+        if self.preview is not None:
+            self.win_var = ctk.BooleanVar(value=self.window_ext)
+            ctk.CTkLabel(cam, text=t("cam.window"), font=font(13, "bold"), text_color=C["text"], anchor="w").grid(
+                row=2, column=0, sticky="w", padx=20)
+            ctk.CTkLabel(cam, text=t("cam.window.sub"), font=font(11), text_color=C["muted"], anchor="w").grid(
+                row=3, column=0, sticky="w", padx=20, pady=(0, 14))
+            ctk.CTkSwitch(cam, text="", variable=self.win_var, width=44, progress_color=C["accent"],
+                          button_color=C["accent_hi"], button_hover_color="#ffffff", fg_color=C["track"],
+                          command=self.on_window).grid(row=2, column=1, rowspan=2, padx=20)
+
+    def on_window(self):
+        self.window_ext = bool(self.win_var.get())
+        self.store.extra["window"] = self.window_ext
+        self.save_now()
+        self.log_line(t("log.cam"), "warn")
+
+    def update_camera(self, alive, busy):
+        """Pinta el último fotograma del tracker en la tarjeta Cámara de Inicio.
+        Se reutiliza SIEMPRE el mismo CTkImage (cambiar de imagen cada vez rompe el CTkLabel)."""
+        if self.preview is None or not hasattr(self, "cam_label"):
+            return
+        from PIL import Image
+        got = self.preview.read() if (alive or self.demo) else None
+        now = time.time()
+        if got is not None:
+            self.cam_seen = now
+            self.cam_img.configure(light_image=Image.fromarray(got[1]))
+            if not self.cam_shown:
+                self.cam_label.configure(text="")
+            self.cam_shown = True
+            return
+        if self.cam_shown and now - self.cam_seen > 1.5:
+            self.cam_img.configure(light_image=self.cam_blank)
+            self.cam_shown = False
+        if not self.cam_shown:
+            txt = t("cam.full") if busy else t("cam.wait") if alive else t("cam.off")
+            if self.cam_label.cget("text") != txt:
+                self.cam_label.configure(text=txt)
 
     def option_menu(self, parent, values, command, current, width):
         m = ctk.CTkOptionMenu(parent, values=values, command=command, width=width, height=34, corner_radius=10,
@@ -929,7 +997,7 @@ class App(ctk.CTk):
         self.save_now()
         self.panel.start_session(self.store.values)
         try:
-            self.proc.start(self.camera, self.screen_pref)
+            self.proc.start(self.camera, self.screen_pref, self.preview.name if self.preview else None, self.window_ext)
         except Exception as e:
             self.log_line(t("log.launchfail", e=e), "err")
             return
@@ -961,8 +1029,32 @@ class App(ctk.CTk):
             self.panel.send(cmd)
 
     # ---------------------------------------------------------------------------------- bucle
+    def demo_frame(self):
+        """Modo demostración: un fotograma de mentira para ver la tarjeta Cámara sin cámara real."""
+        if self.preview is None or self.demo in ("off",):
+            return
+        try:
+            import numpy as np
+            from PIL import Image, ImageDraw
+            if not hasattr(self, "demo_writer"):
+                self.demo_writer = PV.PreviewWriter(self.preview.name)
+            el = time.time() - self.demo_t0
+            im = Image.new("RGB", (640, 360), (58, 62, 74))
+            d = ImageDraw.Draw(im)
+            cx, cy = 320 + 12 * math.sin(el), 175
+            d.ellipse((cx - 90, cy - 118, cx + 90, cy + 118), fill=(196, 160, 138))
+            for ex in (-38, 38):
+                d.ellipse((cx + ex - 17, cy - 30, cx + ex + 17, cy - 8), fill=(240, 240, 240))
+                d.ellipse((cx + ex - 7 + 5 * math.sin(el * 0.8), cy - 26, cx + ex + 7 + 5 * math.sin(el * 0.8), cy - 12),
+                          fill=(40, 30, 30))
+            d.arc((cx - 35, cy + 30, cx + 35, cy + 75), 20, 160, fill=(120, 60, 60), width=4)
+            d.text((14, 12), "DEMO", fill=(255, 200, 0))
+            self.demo_writer.write(np.asarray(im)[:, :, ::-1])
+        except Exception:
+            pass
+
     def demo_status(self):
-        t = time.time() - self.demo_t0
+        el = time.time() - self.demo_t0
         d = self.demo
         if d == "off":
             return None
@@ -970,8 +1062,8 @@ class App(ctk.CTk):
                     comp=True, dscale=False, anchors=4, scanning=False, magnet_hud="IMAN Button Conectar",
                     values=dict(self.values), baseline=dict(self.baseline), busy="", calibrated=True, paused=False,
                     test=dict(error_px=108.0, jitter_px=7.0, t=1.0, gain=[0.97, 1.02]), state="running",
-                    gaze=(0.5 + 0.34 * math.sin(t * 0.8), 0.5 + 0.28 * math.sin(t * 1.3 + 1)))
-        if (t % 5.0) < 0.22:
+                    gaze=(0.5 + 0.34 * math.sin(el * 0.8), 0.5 + 0.28 * math.sin(el * 1.3 + 1)))
+        if (el % 5.0) < 0.22:
             base["blink"] = "CLOSED - CURSOR LOCKED"
         if d == "nocal":
             base.update(state="nocal", calibrated=False, test=None, posture="NOREF", gaze=None)
@@ -987,6 +1079,8 @@ class App(ctk.CTk):
             return
         try:
             self.drain_log()
+            if self.demo:
+                self.demo_frame()
             st = self.demo_status() if self.demo else self.panel.status()
             if st is None and self.status and self.status.get("busy") and self.proc.alive():
                 st = self.status              # calibrando: el tracker no publica hasta acabar
@@ -1158,10 +1252,10 @@ class App(ctk.CTk):
         else:
             for k in ("fps", "posture", "dist"):
                 self.stats[k].set("—", C["dim"])
-        if t:
-            e = t.get("error_px", 0)
+        if tt:
+            e = tt.get("error_px", 0)
             self.stats["error"].set(f"{e:.0f} px", C["green"] if e < 120 else C["amber"] if e < 200 else C["red"])
-            self.stats["jitter"].set(f"{t.get('jitter_px', 0):.0f} px", C["text"])
+            self.stats["jitter"].set(f"{tt.get('jitter_px', 0):.0f} px", C["text"])
         else:
             self.stats["error"].set("—", C["dim"])
             self.stats["jitter"].set("—", C["dim"])
@@ -1183,6 +1277,8 @@ class App(ctk.CTk):
             self.hero.set_state(a["color"], a["closed"], a["pupil"], a["gaze"], a["spin_on"], a["idle_blink"])
             self.logo_col = mix(self.logo_col, a["color"], 0.2)
         self.anim_n = getattr(self, "anim_n", 0) + 1
+        if self.anim_n % 2 == 0:
+            self.update_camera(self.proc.alive(), self.ui_state == "busy")
         if self.pages["home"].winfo_ismapped() or self.anim_n % 6 == 0:
             self.hero.draw()
         if self.anim_n % 4 == 0:                      # el logo cambia despacio: no hace falta a 30 fps
@@ -1208,6 +1304,8 @@ class App(ctk.CTk):
 
     def log_line(self, text, tag="sys"):
         stamp = time.strftime("%H:%M:%S")
+        if self.demo and tag == "err":
+            print("ERR:", text, file=sys.stderr)
         self.log_hist = (self.log_hist + [(stamp, text, tag)])[-400:]
         self.write_log(stamp, text, tag)
 
@@ -1234,6 +1332,8 @@ class App(ctk.CTk):
     # ---------------------------------------------------------------------------------- cierre
     def on_close(self):
         try:
+            if self.preview is not None:
+                self.preview.close()
             self.save_now()
             if self.proc.alive():
                 self.panel.send("quit")

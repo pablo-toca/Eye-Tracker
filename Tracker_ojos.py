@@ -57,6 +57,11 @@ CAMERA_FPS = 30
 PREVIEW_W = 800
 PREVIEW_H = 600
 
+# Modo panel: la imagen de la camara se ve DENTRO del panel (memoria compartida, nada en disco) y la
+# ventana de OpenCV se aparca fuera de la pantalla. Con --window se muestra tambien aparte.
+PREVIEW_NAME = sys.argv[sys.argv.index("--preview") + 1] if "--preview" in sys.argv[:-1] else None
+WINDOW_HIDDEN = "--panel" in sys.argv and PREVIEW_NAME is not None and "--window" not in sys.argv
+
 # ---- Tracking ----
 # Mediana corta sobre las caracteristicas (menos retardo que 5 frames)
 FEATURE_HISTORY = 3
@@ -1050,6 +1055,21 @@ def calibration_points():
     return points
 
 
+def park_window(window):
+    """Con el panel, la ventana de OpenCV no se ve: queda fuera de la pantalla."""
+    cv2.resizeWindow(window, 160, 120)
+    cv2.moveWindow(window, -32000, -32000)
+
+
+def go_fullscreen(window):
+    """Pantalla completa para calibrar/testear (si estaba aparcada, la trae antes al monitor principal)."""
+    if WINDOW_HIDDEN:
+        cv2.moveWindow(window, 0, 0)
+        cv2.resizeWindow(window, 640, 480)
+        cv2.waitKey(50)
+    cv2.setWindowProperty(window, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
+
+
 def restore_camera_window(window):
 
     cv2.setWindowProperty(
@@ -1060,9 +1080,11 @@ def restore_camera_window(window):
 
     cv2.waitKey(150)
 
-    cv2.resizeWindow(window, PREVIEW_W, PREVIEW_H)
-
-    cv2.moveWindow(window, 100, 80)
+    if WINDOW_HIDDEN:
+        park_window(window)
+    else:
+        cv2.resizeWindow(window, PREVIEW_W, PREVIEW_H)
+        cv2.moveWindow(window, 100, 80)
 
     cv2.waitKey(100)
 
@@ -1221,11 +1243,7 @@ def calibrate(cap, tracker, mapper, window):
 
     try:
 
-        cv2.setWindowProperty(
-            window,
-            cv2.WND_PROP_FULLSCREEN,
-            cv2.WINDOW_FULLSCREEN
-        )
+        go_fullscreen(window)
 
         cv2.waitKey(100)
 
@@ -1303,11 +1321,7 @@ def recenter(cap, tracker, mapper, window):
 
     try:
 
-        cv2.setWindowProperty(
-            window,
-            cv2.WND_PROP_FULLSCREEN,
-            cv2.WINDOW_FULLSCREEN
-        )
+        go_fullscreen(window)
 
         cv2.waitKey(100)
 
@@ -1371,7 +1385,7 @@ def quick_fit(cap, tracker, mapper, window):
 
     try:
 
-        cv2.setWindowProperty(window, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
+        go_fullscreen(window)
         cv2.waitKey(100)
 
         for index, target in enumerate(targets):
@@ -1469,11 +1483,7 @@ def accuracy_test(cap, tracker, mapper, window):
 
     try:
 
-        cv2.setWindowProperty(
-            window,
-            cv2.WND_PROP_FULLSCREEN,
-            cv2.WINDOW_FULLSCREEN
-        )
+        go_fullscreen(window)
 
         cv2.waitKey(100)
 
@@ -2513,6 +2523,18 @@ cv2.namedWindow(window, cv2.WINDOW_NORMAL)
 cv2.resizeWindow(window, PREVIEW_W, PREVIEW_H)
 cv2.moveWindow(window, 100, 80)
 
+preview = None
+if WINDOW_HIDDEN:
+    park_window(window)
+    try:
+        import panel_preview
+        preview = panel_preview.PreviewWriter(PREVIEW_NAME)
+    except Exception as e:                       # sin vista en el panel: se usa la ventana normal
+        print(f"Preview unavailable ({e}); showing the camera window instead.")
+        WINDOW_HIDDEN = False
+        cv2.resizeWindow(window, PREVIEW_W, PREVIEW_H)
+        cv2.moveWindow(window, 100, 80)
+
 print("Panel connected (the keys of this window still work too)." if PANEL else """
 ========================================
              FACE CONTROLLER
@@ -3213,7 +3235,10 @@ try:
         if bridge is not None:
             bridge.publish(panel_status(data is not None))
 
-        cv2.imshow(window, frame)
+        if preview is not None:
+            preview.write(frame)
+        if not WINDOW_HIDDEN:
+            cv2.imshow(window, frame)
 
         # =============================================
         # KEYBOARD CONTROLS
@@ -3438,5 +3463,7 @@ finally:
 
     if bridge is not None:
         bridge.close()
+    if preview is not None:
+        preview.close()
     landmarker.close()
     cv2.destroyAllWindows()
