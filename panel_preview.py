@@ -13,7 +13,7 @@ import time
 import numpy as np
 from multiprocessing import shared_memory
 
-MAX_W, MAX_H = 640, 360
+MAX_W, MAX_H = 480, 270
 HDR = 16                                   # seq, ancho, alto, reservado (uint32 cada uno)
 SIZE = HDR + MAX_W * MAX_H * 3
 _FMT = "<4I"

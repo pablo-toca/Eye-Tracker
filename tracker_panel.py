@@ -91,6 +91,19 @@ def cfont(px, k, weight="normal"):
     return (FONT, -int(round(px * k)), weight)
 
 
+def cfg(widget, **kw):
+    """widget.configure(...) solo si algo ha cambiado (configurar widgets de customtkinter es caro: el
+    refresco a ~8 Hz hacía cientos de llamadas por segundo con los mismos valores)."""
+    cache = widget.__dict__.setdefault("_cfg_cache", {})
+    new = {k: v for k, v in kw.items() if cache.get(k, _MISSING) != v}
+    if new:
+        cache.update(new)
+        widget.configure(**new)
+
+
+_MISSING = object()
+
+
 def scale_of(widget):
     """Factor de escala de la interfaz (1.0 a 100 %, 2.0 a 200 %...)."""
     try:
@@ -308,7 +321,9 @@ class Tile(ctk.CTkFrame):
         return self.base, C["text"], C["muted"]
 
     def set_enabled(self, on):
-        self.enabled = on
+        if getattr(self, "_en", None) == on:
+            return
+        self._en = self.enabled = on
         bg, t1, t2 = self._colors()
         self.configure(fg_color=bg, cursor="hand2" if on else "arrow")
         self.title.configure(text_color=t1)
@@ -316,9 +331,9 @@ class Tile(ctk.CTkFrame):
 
     def set_text(self, title=None, sub=None, icon=None):
         if title is not None:
-            self.title.configure(text=f"{icon or ''}  {title}")
+            cfg(self.title, text=f"{icon or ''}  {title}")
         if sub is not None:
-            self.sub.configure(text=sub)
+            cfg(self.sub, text=sub)
 
     def _enter(self, _e=None):
         if self.enabled:
@@ -343,7 +358,7 @@ class Stat(ctk.CTkFrame):
         self.val.pack(fill="x", padx=12, pady=(0, 9))
 
     def set(self, text, color=None):
-        self.val.configure(text=text, text_color=color or C["text"])
+        cfg(self.val, text=text, text_color=color or C["text"])
 
 
 # =====================================================================================================
@@ -1072,15 +1087,15 @@ class App(ctk.CTk):
             if not hasattr(self, "demo_writer"):
                 self.demo_writer = PV.PreviewWriter(self.preview.name)
             el = time.time() - self.demo_t0
-            im = Image.new("RGB", (640, 360), (58, 62, 74))
+            im = Image.new("RGB", (480, 270), (58, 62, 74))
             d = ImageDraw.Draw(im)
-            cx, cy = 320 + 12 * math.sin(el), 175
-            d.ellipse((cx - 90, cy - 118, cx + 90, cy + 118), fill=(196, 160, 138))
-            for ex in (-38, 38):
-                d.ellipse((cx + ex - 17, cy - 30, cx + ex + 17, cy - 8), fill=(240, 240, 240))
-                d.ellipse((cx + ex - 7 + 5 * math.sin(el * 0.8), cy - 26, cx + ex + 7 + 5 * math.sin(el * 0.8), cy - 12),
+            cx, cy = 240 + 9 * math.sin(el), 131
+            d.ellipse((cx - 68, cy - 88, cx + 68, cy + 88), fill=(196, 160, 138))
+            for ex in (-28, 28):
+                d.ellipse((cx + ex - 13, cy - 22, cx + ex + 13, cy - 6), fill=(240, 240, 240))
+                d.ellipse((cx + ex - 5 + 4 * math.sin(el * 0.8), cy - 19, cx + ex + 5 + 4 * math.sin(el * 0.8), cy - 9),
                           fill=(40, 30, 30))
-            d.arc((cx - 35, cy + 30, cx + 35, cy + 75), 20, 160, fill=(120, 60, 60), width=4)
+            d.arc((cx - 26, cy + 22, cx + 26, cy + 56), 20, 160, fill=(120, 60, 60), width=3)
             d.text((14, 12), "DEMO", fill=(255, 200, 0))
             self.demo_writer.write(np.asarray(im)[:, :, ::-1])
         except Exception:
@@ -1215,11 +1230,11 @@ class App(ctk.CTk):
         busy_kind = (st or {}).get("busy") if st else ""
         if s == "busy" and busy_kind:
             title = t(f"busy.{busy_kind}")
-        self.hero_title.configure(text=title, text_color=C["text"] if s == "running" else color)
-        self.pill_dot.configure(text_color=color)
-        self.pill_text.configure(text=t(f"pill.{s}") if s in ("running", "starting", "noface", "error") else title)
+        cfg(self.hero_title, text=title, text_color=C["text"] if s == "running" else color)
+        cfg(self.pill_dot, text_color=color)
+        cfg(self.pill_text, text=t(f"pill.{s}") if s in ("running", "starting", "noface", "error") else title)
         run = s not in ("off", "error")
-        self.start_btn.configure(text=t("btn.stop") if run else t("btn.start"),
+        cfg(self.start_btn, text=t("btn.stop") if run else t("btn.start"),
                                  fg_color=C["tile"] if run else C["accent"],
                                  hover_color=C["tile_hi"] if run else C["accent_hi"],
                                  text_color=C["text"] if run else C["on_accent"])
@@ -1252,7 +1267,7 @@ class App(ctk.CTk):
         elif st and st.get("magnet_hud"):
             hint = st["magnet_hud"].lstrip("| ").replace("IMAN ", t("hint.magnet") + " · ").replace(
                 " BARRIDO", " · " + t("hint.scanword"))
-        self.hero_hint.configure(text=hint, text_color=hcol)
+        cfg(self.hero_hint, text=hint, text_color=hcol)
 
         # tiles
         alive = run and st is not None and s != "busy"
@@ -1305,12 +1320,15 @@ class App(ctk.CTk):
         if self.rebuilding:
             self.after(60, self.animate)
             return
+        if self.state() == "iconic":                  # minimizado mientras calibras: nada que pintar
+            self.after(250, self.animate)
+            return
         a = getattr(self, "hero_args", None)
         if a:
             self.hero.set_state(a["color"], a["closed"], a["pupil"], a["gaze"], a["spin_on"], a["idle_blink"])
             self.logo_col = mix(self.logo_col, a["color"], 0.2)
         self.anim_n = getattr(self, "anim_n", 0) + 1
-        if self.anim_n % 2 == 0:
+        if self.anim_n % 2 == 0 and self.pages["home"].winfo_ismapped():
             self.update_camera(self.proc.alive(), self.ui_state == "busy")
         if self.pages["home"].winfo_ismapped() or self.anim_n % 6 == 0:
             self.hero.draw()
@@ -1357,6 +1375,8 @@ class App(ctk.CTk):
         self.log.configure(state="normal")
         self.log.delete("1.0", "end")
         self.log.configure(state="disabled")
+        self.log_hist, self.recent = [], []
+        self.activity.configure(text="")
 
     def copy_log(self):
         self.clipboard_clear()
@@ -1365,13 +1385,13 @@ class App(ctk.CTk):
     # ---------------------------------------------------------------------------------- cierre
     def on_close(self):
         try:
-            if self.preview is not None:
-                self.preview.close()
             self.save_now()
             if self.proc.alive():
                 self.panel.send("quit")
                 self.proc.stop(2.5)
         finally:
+            if self.preview is not None:
+                self.preview.close()               # después de parar el tracker, que escribe en esa memoria
             self.destroy()
 
 
