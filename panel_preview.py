@@ -32,12 +32,6 @@ def fit_size(w, h):
 class PreviewOwner:
     def __init__(self, name=None):
         self.name = name or default_name()
-        try:                                # resto de una ejecución anterior que no se cerró bien
-            old = shared_memory.SharedMemory(name=self.name)
-            old.close()
-            old.unlink()
-        except Exception:
-            pass
         self.shm = shared_memory.SharedMemory(name=self.name, create=True, size=SIZE)
         struct.pack_into(_FMT, self.shm.buf, 0, 0, 0, 0, 0)
         self.last_seq = 0
