@@ -1055,18 +1055,41 @@ def calibration_points():
     return points
 
 
+def _hwnd(window):
+    """Ventana de OpenCV por su titulo (solo Windows). 0 si no se encuentra."""
+    try:
+        import ctypes
+        return int(ctypes.windll.user32.FindWindowW(None, window))
+    except Exception:
+        return 0
+
+
+def _show(window, visible):
+    """Oculta o muestra la ventana de OpenCV sin cerrarla. True si se pudo."""
+    h = _hwnd(window)
+    if not h:
+        return False
+    try:
+        import ctypes
+        ctypes.windll.user32.ShowWindow(h, 5 if visible else 0)      # SW_SHOW / SW_HIDE
+        return True
+    except Exception:
+        return False
+
+
 def park_window(window):
-    """Con el panel, la ventana de OpenCV no se ve: queda fuera de la pantalla."""
-    cv2.resizeWindow(window, 160, 120)
-    cv2.moveWindow(window, -32000, -32000)
+    """Con el panel, la ventana de OpenCV se OCULTA (la imagen se ve dentro del panel)."""
+    return _show(window, False)
 
 
 def go_fullscreen(window):
-    """Pantalla completa para calibrar/testear (si estaba aparcada, la trae antes al monitor principal)."""
+    """Pantalla completa para calibrar/testear. Si la ventana estaba oculta, se muestra igual que sin panel
+    (tamaño y sitio normales) y luego pasa a pantalla completa."""
     if WINDOW_HIDDEN:
-        cv2.moveWindow(window, 0, 0)
-        cv2.resizeWindow(window, 640, 480)
-        cv2.waitKey(50)
+        _show(window, True)
+        cv2.resizeWindow(window, PREVIEW_W, PREVIEW_H)
+        cv2.moveWindow(window, 100, 80)
+        cv2.waitKey(150)
     cv2.setWindowProperty(window, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
 
 
@@ -1080,13 +1103,14 @@ def restore_camera_window(window):
 
     cv2.waitKey(150)
 
-    if WINDOW_HIDDEN:
-        park_window(window)
-    else:
-        cv2.resizeWindow(window, PREVIEW_W, PREVIEW_H)
-        cv2.moveWindow(window, 100, 80)
+    cv2.resizeWindow(window, PREVIEW_W, PREVIEW_H)
+
+    cv2.moveWindow(window, 100, 80)
 
     cv2.waitKey(100)
+
+    if WINDOW_HIDDEN:
+        park_window(window)
 
 
 def trim_outliers(samples):
@@ -2525,15 +2549,20 @@ cv2.moveWindow(window, 100, 80)
 
 preview = None
 if WINDOW_HIDDEN:
-    park_window(window)
     try:
         import panel_preview
         preview = panel_preview.PreviewWriter(PREVIEW_NAME)
+        cv2.imshow(window, np.zeros((PREVIEW_H, PREVIEW_W, 3), np.uint8))   # la ventana debe existir antes de ocultarla
+        cv2.waitKey(30)
+        if not park_window(window):              # no se puede ocultar (no es Windows): ventana normal
+            raise RuntimeError("cannot hide the camera window here")
     except Exception as e:                       # sin vista en el panel: se usa la ventana normal
-        print(f"Preview unavailable ({e}); showing the camera window instead.")
+        print(f"Panel preview unavailable ({e}); showing the camera window instead.")
         WINDOW_HIDDEN = False
-        cv2.resizeWindow(window, PREVIEW_W, PREVIEW_H)
-        cv2.moveWindow(window, 100, 80)
+        _show(window, True)
+        if preview is not None:
+            preview.close()
+            preview = None
 
 print("Panel connected (the keys of this window still work too)." if PANEL else """
 ========================================

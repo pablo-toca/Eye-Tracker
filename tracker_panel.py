@@ -20,6 +20,7 @@ Se comunica con el tracker por dos archivos JSON (ver panel_bridge.py): no usa r
 import math
 import os
 import queue
+import tkinter as tk
 import random
 import subprocess
 import sys
@@ -453,6 +454,7 @@ class App(ctk.CTk):
 
         self.k = scale_of(self)
         self.build()
+        self.bind_all("<Key>", self.on_key)          # las mismas teclas que en la ventana de la cámara
         self.show(page)
         self.after(400, self.set_icon)
         self.log_line(t("log.ready") + (t("log.demo") if demo else ""), "sys")
@@ -928,6 +930,37 @@ class App(ctk.CTk):
         spec = PB.BY_KEY[key]
         v = round(round((raw - spec["min"]) / spec["step"]) * spec["step"] + spec["min"], 6)
         self.change({key: v}, prefer=key)
+
+    KEY_CMDS = {"c": "calibrate", "r": "recenter", "v": "quick", "t": "test", "g": "gain", "p": "pause"}
+    KEY_SWITCHES = {"n": "magnet", "b": "scan", "f": "fixation", "h": "head_fine", "a": "actions", "d": "dwell"}
+
+    def on_key(self, e):
+        """Teclas dentro del panel (con la ventana de cámara oculta ya no llegan al tracker)."""
+        if self.rebuilding or (e.state & 0x4) or (e.state & 0x20000):          # Ctrl / Alt: atajos del sistema
+            return
+        try:
+            if isinstance(self.focus_get(), (tk.Entry, tk.Text)):               # escribiendo un número o texto
+                return
+        except Exception:
+            pass
+        k = (e.char or "").lower()
+        if k in self.KEY_CMDS:
+            cmd = self.KEY_CMDS[k]
+            if cmd in self.tiles and self.tiles[cmd].enabled:
+                self.send(cmd)
+        elif k == "q":
+            if self.proc.alive():
+                self.stop_tracker()
+        elif k in self.KEY_SWITCHES:
+            key = self.KEY_SWITCHES[k]
+            self.switch_vars[key].set(not self.switch_vars[key].get())
+            self.on_switch(key)
+        elif k in ("+", "=", "-", "_"):
+            spec = PB.BY_KEY["gain"]
+            d = spec["step"] * 5 if k in ("+", "=") else -spec["step"] * 5
+            v = min(max(self.values.get("gain", 1.0) + d, spec["min"]), spec["max"])
+            self.sliders["gain"].set(v)
+            self.on_slider("gain", v)
 
     def on_switch(self, key):
         if self._loading:

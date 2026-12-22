@@ -110,6 +110,9 @@ def cluster(home, targets, radius=110.0, small=(140.0, 70.0), max_n=3, min_size=
     if home.width > small[0] or home.height > small[1]:
         return [home]
     hx, hy = (home.left + home.right) / 2.0, (home.top + home.bottom) / 2.0
+    # Con la pantalla escalada (200 %) los botones miden el doble y los 3 de la esquina (minimizar, maximizar,
+    # cerrar) quedan a 2 anchos de distancia: el radio nunca debe ser menor que ~2 botones del mismo tamaño.
+    radius = max(radius, 2.2 * max(home.width, home.height))
     near, seen = [], {home.key}
     for c in targets:
         if c.key in seen or c.kind not in KIND_WEIGHT:

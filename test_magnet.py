@@ -363,3 +363,13 @@ def test_toggle_scan_on_and_off_while_snapped():
     assert not eng.scanning
     assert eng.toggle_scan() is True and eng.scanning
     assert eng.toggle_scan() is False and not eng.scanning
+
+
+def test_cluster_gets_all_three_window_buttons_on_hidpi_screen():
+    # Pantalla 2880x1800 al 200 %: botones de la barra de titulo de ~92x60 px pegados (minimizar, maximizar, cerrar).
+    mn = T("Button", 2604, 0, 2696, 60, "Minimizar")
+    mx = T("Button", 2696, 0, 2788, 60, "Maximizar")
+    cl = T("Button", 2788, 0, 2880, 60, "Cerrar")
+    for home in (mn, mx, cl):
+        got = M.cluster(home, [mn, mx, cl], radius=110.0, max_n=3)
+        assert len(got) == 3 and got[0] is home
