@@ -671,7 +671,7 @@ class App(ctk.CTk):
                       hover_color=C["tile_hi"], text_color=C["text"], font=font(13), command=self.reset_settings).grid(
             row=0, column=1, rowspan=2, padx=4)
 
-        body = self.settings_body = ctk.CTkScrollableFrame(page, fg_color="transparent", scrollbar_button_color=C["track"],
+        body = ctk.CTkScrollableFrame(page, fg_color="transparent", scrollbar_button_color=C["track"],
                                       scrollbar_button_hover_color=C["accent"])
         body.grid(row=1, column=0, sticky="nsew")
         body.grid_columnconfigure(0, weight=1)
@@ -1355,8 +1355,6 @@ class App(ctk.CTk):
 
     def log_line(self, text, tag="sys"):
         stamp = time.strftime("%H:%M:%S")
-        if self.demo and tag == "err":
-            print("ERR:", text, file=sys.stderr)
         self.log_hist = (self.log_hist + [(stamp, text, tag)])[-400:]
         self.write_log(stamp, text, tag)
 
@@ -1417,14 +1415,7 @@ def main():
     if "--page" in sys.argv:
         page = sys.argv[sys.argv.index("--page") + 1]
     try:
-        app = App(demo, page)
-        if "--lang" in sys.argv:                       # solo pruebas
-            global LANG
-            LANG = sys.argv[sys.argv.index("--lang") + 1]
-            app.rebuild(page)
-        if "--scroll" in sys.argv:
-            app.after(800, lambda: app.settings_body._parent_canvas.yview_moveto(1.0))
-        app.mainloop()
+        App(demo, page).mainloop()
     except Exception:
         import traceback
         _fatal("Eye Tracker: el panel no pudo abrirse", traceback.format_exc())
