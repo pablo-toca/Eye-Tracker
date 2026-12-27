@@ -4,6 +4,24 @@ Hands-free computer control with just a webcam: gaze cursor, blink / dwell click
 head-tilt volume control and a magnet that snaps the cursor to buttons.
 Built for people who can't comfortably use a mouse or keyboard.
 
+## How it works
+
+```mermaid
+flowchart LR
+    A[Webcam] --> B[MediaPipe FaceLandmarker]
+    B --> C[Gaze mapping<br/>quadratic + eye-appearance model]
+    B --> D[Head fine adjust<br/>+ fixation filter]
+    C --> E[Cursor<br/>~100 px mean error]
+    D --> E
+    E --> F[Magnet<br/>snaps to buttons and links<br/>Windows UI Automation]
+    F --> G[Scan mode<br/>cycles close buttons]
+    G --> H[Blink / dwell clicks]
+    H -.->|learns from clicks| C
+    B --> I[Posture-change detector]
+    I -->|warns| J[Quick re-anchor<br/>5 points, key V]
+    J --> C
+```
+
 ## Control panel
 `tracker_panel.py` is a window to run everything without keys or editing code:
 start / stop, Calibrate, Recenter, Re-anchor, Accuracy test, Pause, switches for every feature,
